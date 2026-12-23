@@ -27,6 +27,10 @@ export function mapApiToForm(s) {
     azure_ad_tenant_id: s.azure_ad_tenant_id || 'common',
     azure_ad_allow_signup: s.azure_ad_allow_signup !== false,
     azure_ad_secret_set: Boolean(s.azure_ad_secret_set),
+    azure_ad_certificate_set: Boolean(s.azure_ad_certificate_set),
     azure_ad_configured: Boolean(s.azure_ad_configured),
+    teams_calendar_sync: s.teams_calendar_sync !== false,
+    teams_calendar_ready: Boolean(s.teams_calendar_ready),
+    teams_calendar_reason: s.teams_calendar_reason || null,
   };
 }

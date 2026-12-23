@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../AuthContext';
 import { useSubmitLock } from '../hooks/useSubmitLock';
@@ -171,6 +171,8 @@ export default function Account() {
 
   const fileInputRef = useRef(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [calendarLink, setCalendarLink] = useState({ connected: false, email: null, available: false });
+  const [calendarBusy, setCalendarBusy] = useState(false);
 
   const showSuccess = (message) => setPopup({ open: true, kind: 'success', message });
   const showError = (message) => setPopup({ open: true, kind: 'error', message });
@@ -180,6 +182,53 @@ export default function Account() {
   const roleColor = ROLE_COLORS[role] || ROLE_COLORS.user;
   const initials = useMemo(() => getInitials(user?.name, user?.email), [user?.name, user?.email]);
   const strength = useMemo(() => passwordStrength(form.new_password), [form.new_password]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.auth.microsoftCalendar()
+      .then((row) => {
+        if (!cancelled) setCalendarLink(row || { connected: false });
+      })
+      .catch(() => {
+        if (!cancelled) setCalendarLink({ connected: false, available: false });
+      });
+    const params = new URLSearchParams(window.location.search);
+    const calendar = params.get('calendar');
+    if (calendar === 'connected') showSuccess('Outlook / Teams calendar connected. PMO create, edit, and cancel can now update your calendar.');
+    if (calendar === 'email_mismatch') showError('Connect the Microsoft account that matches your C360 email.');
+    if (calendar === 'failed') showError('Could not connect Outlook / Teams calendar. Try again.');
+    if (calendar) {
+      params.delete('calendar');
+      const next = `${window.location.pathname}${params.toString() ? `?${params}` : ''}`;
+      window.history.replaceState({}, '', next);
+    }
+    return () => { cancelled = true; };
+  }, []);
+
+  const connectCalendar = async () => {
+    setCalendarBusy(true);
+    try {
+      const result = await api.auth.microsoftCalendarStart();
+      if (!result?.url) throw new Error('Microsoft calendar connect URL was not returned');
+      window.location.assign(result.url);
+    } catch (err) {
+      showError(err.message || 'Could not start Outlook / Teams calendar connect');
+      setCalendarBusy(false);
+    }
+  };
+
+  const disconnectCalendar = async () => {
+    setCalendarBusy(true);
+    try {
+      const row = await api.auth.microsoftCalendarDisconnect();
+      setCalendarLink({ ...row, available: calendarLink.available });
+      showSuccess('Outlook / Teams calendar disconnected.');
+    } catch (err) {
+      showError(err.message || 'Could not disconnect calendar');
+    } finally {
+      setCalendarBusy(false);
+    }
+  };
 
   const memberSinceDays = useMemo(() => {
     if (!user?.created_at) return null;
@@ -476,6 +525,30 @@ export default function Account() {
             <dt>Member since</dt>
             <dd>{formatDate(user.created_at)}</dd>
           </dl>
+        </section>
+
+        <section className="ui-card account-section-card">
+          <h3 style={{ marginTop: 0, marginBottom: '0.3rem' }}>Outlook / Teams calendar</h3>
+          <p style={{ color: 'var(--text-muted)', marginTop: 0, marginBottom: '1rem', fontSize: '0.88rem' }}>
+            Connect your Microsoft account once and accept Send mail as you. After that, PMO calendar create, edit, and cancel send Outlook / Teams meeting mail from your mailbox. Your own Accept is enough.
+          </p>
+          <p style={{ marginTop: 0, marginBottom: '1rem', fontSize: '0.9rem' }}>
+            Status:{' '}
+            <strong>
+              {calendarLink.connected
+                ? `Connected as ${calendarLink.email}`
+                : (calendarLink.available ? 'Not connected' : 'Microsoft app is not ready yet')}
+            </strong>
+          </p>
+          {calendarLink.connected ? (
+            <button type="button" className="btn btn-secondary" onClick={disconnectCalendar} disabled={calendarBusy}>
+              {calendarBusy ? 'Working…' : 'Disconnect calendar'}
+            </button>
+          ) : (
+            <button type="button" className="btn btn-primary" onClick={connectCalendar} disabled={calendarBusy || !calendarLink.available}>
+              {calendarBusy ? 'Redirecting…' : 'Connect Outlook / Teams calendar'}
+            </button>
+          )}
         </section>
 
         <section className="ui-card account-section-card">

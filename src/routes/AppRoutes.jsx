@@ -57,7 +57,7 @@ export default function AppRoutes() {
         <Route path="appearance" element={<Navigate to="/settings/branding" replace />} />
         <Route path="email" element={<SettingsEmail />} />
         <Route path="microsoft" element={<SettingsSso />} />
-        <Route path="teams-calendar" element={<Navigate to="/settings/email" replace />} />
+        <Route path="teams-calendar" element={<Navigate to="/settings/microsoft" replace />} />
       </Route>
       <Route path="/calendar" element={<Calendar />} />
       <Route path="/reports" element={<Reports />} />

@@ -42,6 +42,16 @@ import {
   toDatetimeLocalValue,
 } from '../utils/calendarUtils.js';
 
+function teamsCalendarNote(result) {
+  const t = result?.teams_calendar;
+  if (!t || t.skipped) return '';
+  if (t.timed_out) return ' Teams calendar sync is still running.';
+  if (t.failed > 0) return ` Teams calendar sync had ${t.failed} failure(s).`;
+  if (t.action === 'delete' && t.synced > 0) return ` Outlook / Teams meeting removed for ${t.synced} mailbox(es).`;
+  if (t.synced > 0) return ` Outlook / Teams calendar updated for ${t.synced} mailbox(es).`;
+  return '';
+}
+
 export default function Calendar() {
   const today = new Date();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -64,6 +74,7 @@ export default function Calendar() {
     end_at: '',
   });
   const [personSearch, setPersonSearch] = useState('');
+  const [calendarLink, setCalendarLink] = useState(null);
   const [editingActivityId, setEditingActivityId] = useState(null);
   const [pendingPhotos, setPendingPhotos] = useState([]);
   const clearPendingPhotos = useCallback(() => {
@@ -91,6 +102,14 @@ export default function Calendar() {
   const canSyncRoster = Boolean(
     user && (normalizeRole(user.role) === 'admin' || PMO_ROLES.has(normalizeRole(user.role))),
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    api.auth.microsoftCalendar()
+      .then((row) => { if (!cancelled) setCalendarLink(row); })
+      .catch(() => { if (!cancelled) setCalendarLink({ connected: false }); });
+    return () => { cancelled = true; };
+  }, []);
 
   const loadPeopleRoster = useCallback(async ({ syncIfEmpty = false } = {}) => {
     let roster = await api.people.list({ linked_only: '1' });
@@ -469,7 +488,7 @@ export default function Calendar() {
             location,
             start_at: toApiDateTimeValue(form.start_at),
             end_at: toApiDateTimeValue(form.end_at),
-            notify_email: false,
+            notify_email: true,
           });
         } else {
           result = await api.activities.create({
@@ -482,7 +501,7 @@ export default function Calendar() {
             location,
             start_at: toApiDateTimeValue(form.start_at),
             end_at: toApiDateTimeValue(form.end_at),
-            notify_email: false,
+            notify_email: true,
           });
         }
         const savedId = result?.id
@@ -514,16 +533,24 @@ export default function Calendar() {
         const emailNotify = result?.email_notify;
         const isEdit = editingActivityId != null;
         const inApp = Number(emailNotify?.in_app) || 0;
+        const teamsNote = teamsCalendarNote(result);
+        const emailed = Number(emailNotify?.sent) || 0;
+        const graphSynced = Number(result?.teams_calendar?.synced) || 0;
+        const emailNote = emailed > 0
+          ? (graphSynced > 0
+            ? ` Email sent to ${emailed} recipient(s).`
+            : ` Calendar invite emailed to ${emailed} recipient(s).`)
+          : (emailNotify?.smtp_configured === false ? ' SMTP is not configured, so no Outlook/Teams invite was sent.' : '');
         if (inApp > 0) {
           alert(
             isEdit
-              ? `Activity updated. In-app notification sent to ${inApp} assignee(s).`
-              : `Activity saved. In-app notification sent to ${inApp} assignee(s).`,
+              ? `Activity updated. In-app notification sent to ${inApp} assignee(s).${emailNote}${teamsNote}`
+              : `Activity saved. In-app notification sent to ${inApp} assignee(s).${emailNote}${teamsNote}`,
           );
         } else if (emailNotify?.in_app_error) {
-          alert(`Activity saved, but in-app notification could not be stored: ${emailNotify.in_app_error}`);
+          alert(`Activity saved, but in-app notification could not be stored: ${emailNotify.in_app_error}${emailNote}${teamsNote}`);
         } else {
-          alert(isEdit ? 'Activity updated.' : 'Activity saved.');
+          alert(`${isEdit ? 'Activity updated.' : 'Activity saved.'}${emailNote}${teamsNote}`);
         }
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new Event('pmo:notifications-changed'));
@@ -694,16 +721,24 @@ export default function Calendar() {
     setCancelTarget(null);
     await runMutation(async () => {
       try {
-        const result = await api.activities.cancel(a.id, { notify_email: false });
+        const result = await api.activities.cancel(a.id, { notify_email: true });
         // Persist cancel locally so auto-reload cannot flash the activity back.
         rememberCancelledActivityKey(cancelKey);
         // Remove from UI immediately so the chip disappears even before reload finishes.
         setActivities((prev) => prev.filter((row) => activityLogicalGroupKey(row) !== cancelKey));
         const emailNotify = result?.email_notify;
+        const teamsNote = teamsCalendarNote(result);
+        const emailed = Number(emailNotify?.sent) || 0;
+        const graphSynced = Number(result?.teams_calendar?.synced) || 0;
+        const emailNote = emailed > 0
+          ? (graphSynced > 0
+            ? ` Cancellation emailed to ${emailed} recipient(s).`
+            : ` Cancellation emailed to ${emailed} recipient(s).`)
+          : (emailNotify?.smtp_configured === false ? ' SMTP is not configured, so the Outlook/Teams meeting was not cancelled by email.' : '');
         if (Number(emailNotify?.in_app) > 0) {
-          alert(`Activity cancelled. In-app notification sent to ${emailNotify.in_app} assignee(s).`);
+          alert(`Activity cancelled. In-app notification sent to ${emailNotify.in_app} assignee(s).${emailNote}${teamsNote}`);
         } else {
-          alert('Activity cancelled.');
+          alert(`Activity cancelled.${emailNote}${teamsNote}`);
         }
         setDetailActivityId(null);
         setDayListDay(null);
@@ -1139,6 +1174,16 @@ export default function Calendar() {
         month={month}
         year={year}
       />
+      {calendarLink && !calendarLink.connected && (
+        <div className="card section-card calendar-project-filter-banner" role="status">
+          <p className="calendar-project-filter-banner__text">
+            Connect Microsoft from Account and accept Send mail as you, so PMO create, edit, and cancel update Outlook / Teams.
+          </p>
+          <div className="calendar-project-filter-banner__actions">
+            <Link to="/account" className="btn btn-secondary btn-sm">Open Account</Link>
+          </div>
+        </div>
+      )}
       {projectFilterId && (
         <div className="card section-card calendar-project-filter-banner" role="status">
           <p className="calendar-project-filter-banner__text">

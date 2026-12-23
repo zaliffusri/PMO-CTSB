@@ -8,6 +8,7 @@ import {
   syncPeopleRosterFromUsers,
 } from '../lib/teamUserSync.js';
 import { isDbMode } from '../db/runtime/query.js';
+import { activityGroupKey, syncActivityTeamsCalendarSafe } from '../lib/teamsCalendarSync.js';
 
 export const peopleRouter = Router();
 
@@ -138,8 +139,24 @@ peopleRouter.delete('/:id', async (req, res) => {
   for (const a of personAssignments) {
     await store.deleteAssignment(a.id);
   }
+  const affectedGroups = new Map();
+  for (const a of personActivities) {
+    const key = activityGroupKey(a);
+    if (!affectedGroups.has(key)) affectedGroups.set(key, []);
+    affectedGroups.get(key).push(a);
+  }
   for (const a of personActivities) {
     await store.deleteActivity(a.id);
+  }
+  const remainingActivities = await store.listActivities();
+  for (const [groupId, prevRows] of affectedGroups) {
+    const remaining = remainingActivities.filter((row) => activityGroupKey(row) === groupId);
+    // eslint-disable-next-line no-await-in-loop
+    await syncActivityTeamsCalendarSafe({
+      action: remaining.length ? 'update' : 'delete',
+      groupId,
+      rows: remaining.length ? remaining : prevRows,
+    });
   }
   await store.deletePerson(id);
   await store.appendAuditLog(req.user, {

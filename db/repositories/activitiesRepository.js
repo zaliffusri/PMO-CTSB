@@ -7,6 +7,7 @@ import {
   rememberDeletedActivityIds,
   persistDeletedActivityIds,
   filterOutDeletedActivityRows,
+  isDeletedActivityId,
 } from '../runtime/supabaseSync.js';
 
 function rehydrateActivityActors(rows) {
@@ -175,7 +176,9 @@ export function createActivitiesRepository(ctx, getStore) {
       delete payload.id;
       if (!isDbMode()) {
         const data = getData();
-        const id = nextId(data.activities);
+        let id = nextId(data.activities);
+        // PUT recreates rows after delete; never reuse a tombstoned id or listActivities hides the new row.
+        while (isDeletedActivityId(id)) id += 1;
         data.activities.push({ id, ...payload });
         save();
         return id;

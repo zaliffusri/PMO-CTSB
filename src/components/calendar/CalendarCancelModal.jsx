@@ -41,7 +41,7 @@ export default function CalendarCancelModal({
             .
           </p>
           <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--text-muted)' }}>
-            Assignees get an in-app cancellation notice. No Outlook / Teams email is sent.
+            Assignees get an in-app cancellation notice and a cancel email. Outlook / Teams marks the meeting Canceled.
           </p>
         </div>
         <div className="modal-dialog-footer" style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>

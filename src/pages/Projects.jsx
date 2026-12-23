@@ -21,9 +21,7 @@ import {
   formatProjectDate,
   deadlineSummary,
   progressColor,
-  portfolioSummary,
 } from '../../lib/pmoMetrics.js';
-import ProjectsPortfolioCharts from '../components/ProjectsPortfolioCharts';
 import { useLocale } from '../context/LocaleContext';
 
 const STATUS_FILTERS = [
@@ -147,7 +145,6 @@ export default function Projects() {
   const [engagementTypeFilter, setEngagementTypeFilter] = useState('');
   const [sortBy, setSortBy] = useState('health');
   const [viewMode, setViewMode] = useState(() => localStorage.getItem('pmo-projects-view') || 'grid');
-  const [spotlightProjectId, setSpotlightProjectId] = useState(null);
   const { pending: saving, run } = useSubmitLock();
 
   const load = useCallback(() => {
@@ -207,7 +204,6 @@ export default function Projects() {
       .finally(() => setClientsLoading(false));
   }, []);
   const enriched = useMemo(() => enrichProjectsWithHealth(projects, tasks), [projects, tasks]);
-  const summary = useMemo(() => portfolioSummary(enriched), [enriched]);
   const activeCount = useMemo(
     () => enriched.filter((p) => p.status === 'active').length,
     [enriched],
@@ -229,7 +225,6 @@ export default function Projects() {
     else if (statusFilter !== 'all') list = list.filter((p) => p.status === statusFilter);
     if (healthFilter !== 'all') list = list.filter((p) => p.health === healthFilter);
     if (engagementTypeFilter) list = list.filter((p) => p.engagement_type === engagementTypeFilter);
-    if (spotlightProjectId) list = list.filter((p) => Number(p.id) === Number(spotlightProjectId));
 
     const sorted = [...list];
     sorted.sort((a, b) => {
@@ -247,7 +242,7 @@ export default function Projects() {
       return (b.overdueTasks || 0) - (a.overdueTasks || 0);
     });
     return sorted;
-  }, [enriched, search, statusFilter, healthFilter, engagementTypeFilter, spotlightProjectId, sortBy]);
+  }, [enriched, search, statusFilter, healthFilter, engagementTypeFilter, sortBy]);
 
   const setView = (mode) => {
     setViewMode(mode);
@@ -258,8 +253,7 @@ export default function Projects() {
     search.trim()
     || statusFilter !== 'active'
     || healthFilter !== 'all'
-    || engagementTypeFilter
-    || spotlightProjectId,
+    || engagementTypeFilter,
   );
 
   const resetFilters = () => {
@@ -267,23 +261,6 @@ export default function Projects() {
     setStatusFilter('active');
     setHealthFilter('all');
     setEngagementTypeFilter('');
-    setSpotlightProjectId(null);
-  };
-
-  const handleChartDrillDown = (payload = {}) => {
-    if (payload.clear) {
-      resetFilters();
-      return;
-    }
-    if (payload.health) setHealthFilter(payload.health);
-    if (payload.status) setStatusFilter(payload.status === 'on_hold' ? 'on-hold' : payload.status);
-    if (payload.engagementType) setEngagementTypeFilter(payload.engagementType);
-    if (payload.projectId) {
-      setSpotlightProjectId(payload.projectId);
-      requestAnimationFrame(() => {
-        document.getElementById(`project-card-${payload.projectId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      });
-    }
   };
 
   const submit = async (form) => {
@@ -451,18 +428,6 @@ export default function Projects() {
         onClose={() => setShowForm(false)}
         onSubmit={submit}
       />
-
-      {enriched.length > 0 && (
-        <ProjectsPortfolioCharts
-          enriched={enriched}
-          summary={summary}
-          onDrillDown={handleChartDrillDown}
-          activeHealth={healthFilter}
-          activeStatus={statusFilter}
-          activeEngagement={engagementTypeFilter}
-          spotlightProjectId={spotlightProjectId}
-        />
-      )}
 
       {filtered.length === 0 ? (
         <DataPanel>

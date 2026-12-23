@@ -18,6 +18,7 @@ import {
 } from '../lib/activityActorEmbed.js';
 import { nextCalendarSequence } from '../lib/calendarInvite.js';
 import { dispatchActivityNotifications } from '../lib/activityNotify.js';
+import { activityGroupKey, syncActivityTeamsCalendarSafe } from '../lib/teamsCalendarSync.js';
 import { copyAttachments } from '../lib/attachmentCopy.js';
 import { isImageAttachment } from '../lib/attachmentConstants.js';
 import { deleteAttachmentFile } from '../lib/attachmentStorage.js';
@@ -33,6 +34,22 @@ function requireCalendarEditor(req, res, next) {
     return res.status(403).json({ error: 'Calendar edit access requires PMO or admin role' });
   }
   next();
+}
+
+/** Calendar invite / cancel emails default on so Outlook and Teams stay in sync. */
+function graphSyncedEmails(teamsCalendar, statuses) {
+  const wanted = new Set(statuses);
+  return (teamsCalendar?.recipients || [])
+    .filter((r) => wanted.has(r.status))
+    .map((r) => r.email)
+    .filter(Boolean);
+}
+
+function calendarEmailRequested(value) {
+  if (value === undefined || value === null || value === '') return true;
+  if (value === false || value === 0) return false;
+  const normalized = String(value).trim().toLowerCase();
+  return !(normalized === 'false' || normalized === '0' || normalized === 'no');
 }
 
 function normalizeActivityType(type) {
@@ -640,7 +657,8 @@ activitiesRouter.post('/', requireCalendarEditor, validateBody(createActivitySch
   const uniqueResolved = [...new Set(resolvedPeopleIds)];
 
   const normalizedType = normalizeActivityType(type);
-  const activityGroupId = crypto.randomUUID();
+  const requestedGroupId = String(req.body?.activity_group_id || '').trim();
+  const activityGroupId = requestedGroupId || crypto.randomUUID();
   const createdIds = [];
   const extForRow = external_attendees || null;
   const actor = actorSnapshot(req.user);
@@ -728,7 +746,13 @@ activitiesRouter.post('/', requireCalendarEditor, validateBody(createActivitySch
   }
 
   const loggedBy = req.user?.name || req.user?.email || '';
-  // In-app only on save — calendar invite emails are sent via detail "Resend invite", not the log form.
+  const sendEmail = calendarEmailRequested(req.body?.notify_email);
+  const teamsCalendar = await syncActivityTeamsCalendarSafe({
+    action: 'create',
+    groupId: activityGroupId,
+    rows: created,
+    projectName: project?.name || null,
+  }, { timeoutMs: 15000 });
   let emailNotify = {
     smtp_configured: await isMailerConfigured(),
     variant: 'scheduled',
@@ -753,7 +777,8 @@ activitiesRouter.post('/', requireCalendarEditor, validateBody(createActivitySch
       calendarUid: activityGroupId,
       sequence: nextCalendarSequence('create'),
       activityId: created[0]?.id ?? null,
-      sendEmail: false,
+      sendEmail,
+      skipIcsEmails: graphSyncedEmails(teamsCalendar, ['created', 'recreated', 'updated']),
     });
   } catch (notifyErr) {
     console.error('activities POST notify failed', notifyErr);
@@ -768,7 +793,8 @@ activitiesRouter.post('/', requireCalendarEditor, validateBody(createActivitySch
   );
   const meta = {
     email_notify: emailNotify,
-    notify_email_requested: false,
+    notify_email_requested: sendEmail,
+    teams_calendar: teamsCalendar,
   };
   if (responseRows.length === 1) return res.status(201).json({ ...responseRows[0], ...meta });
   return res.status(201).json({ activities: responseRows, ...meta });
@@ -781,6 +807,7 @@ activitiesRouter.post('/', requireCalendarEditor, validateBody(createActivitySch
 });
 
 activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
+  try {
   try {
     await store.refreshActivitiesFromSupabase();
   } catch (e) {
@@ -800,7 +827,7 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
   } = req.body;
   const id = +req.params.id;
   let activities = await store.listActivities();
-  const existing = activities.find((a) => a.id === id);
+  const existing = activities.find((a) => Number(a.id) === id);
   if (!existing) return res.status(404).json({ error: 'Activity not found' });
 
   const nextLocation = location !== undefined ? String(location || '').trim() : (existing.location != null ? String(existing.location).trim() : '');
@@ -911,10 +938,23 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
   }
 
   activities = await store.listActivities();
-  const createdRows = createdIds.map((newId) => activities.find((x) => x.id === newId)).filter(Boolean);
+  const createdRows = createdIds
+    .map((newId) => activities.find((x) => Number(x.id) === Number(newId)))
+    .filter(Boolean);
+  if (!createdRows.length) {
+    return res.status(500).json({
+      error: 'Activity was updated but could not be reloaded. Refresh the calendar and check the entry.',
+    });
+  }
   await rehomeActivityAttachments(previousGroupIds, createdIds[0]);
 
-  // In-app only on save — calendar invite emails are sent via detail "Resend invite", not the log form.
+  const sendEmail = calendarEmailRequested(req.body?.notify_email);
+  const teamsCalendar = await syncActivityTeamsCalendarSafe({
+    action: 'update',
+    groupId: activityGroupId,
+    rows: createdRows,
+    projectName: project?.name || null,
+  }, { timeoutMs: 15000 });
   let emailNotify = {
     smtp_configured: await isMailerConfigured(),
     variant: 'updated',
@@ -940,7 +980,8 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
       calendarUid: activityGroupId,
       sequence: nextCalendarSequence('update'),
       activityId: createdRows[0]?.id ?? id,
-      sendEmail: false,
+      sendEmail,
+      skipIcsEmails: graphSyncedEmails(teamsCalendar, ['created', 'recreated', 'updated']),
     });
   } catch (notifyErr) {
     console.error('activities PUT notify failed', notifyErr);
@@ -991,8 +1032,13 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
     split_into: splitInto,
     replaced_id: id,
     email_notify: emailNotify,
-    notify_email_requested: false,
+    notify_email_requested: sendEmail,
+    teams_calendar: teamsCalendar,
   });
+  } catch (e) {
+    console.error('activities PUT failed', e);
+    return res.status(500).json({ error: e?.message || 'Failed to update activity' });
+  }
 });
 
 activitiesRouter.delete('/:id', requireCalendarEditor, async (req, res) => {
@@ -1080,8 +1126,17 @@ activitiesRouter.delete('/:id', requireCalendarEditor, async (req, res) => {
   }
 
   const calendarUid = existing.activity_group_id || `activity-${id}`;
+  const teamsCalendar = await syncActivityTeamsCalendarSafe({
+    action: 'delete',
+    groupId: activityGroupKey(existing, id),
+    rows: groupRows,
+    projectName: cancelPayload.projectName,
+  }, { timeoutMs: 15000 });
 
-  // Race in-app notify so cancel still returns under Vercel's gateway limit.
+  const sendEmail = calendarEmailRequested(req.query?.notify_email ?? req.body?.notify_email);
+  // Race notify so cancel still returns under Vercel's gateway limit.
+  // Cancel emails need longer than in-app-only because SMTP sends the ICS cancellation.
+  const notifyTimeoutMs = sendEmail ? 15000 : 2500;
   let emailNotify = {
     smtp_configured: null,
     variant: 'cancelled',
@@ -1103,18 +1158,19 @@ activitiesRouter.delete('/:id', requireCalendarEditor, async (req, res) => {
         projectName: cancelPayload.projectName,
         description: cancelPayload.description,
         loggedBy: cancelledBy,
-        external_attendees: null,
+        external_attendees: existing.external_attendees || null,
         variant: 'cancelled',
         calendarUid,
         sequence: nextCalendarSequence('cancel'),
         activityId: id,
-        sendEmail: false,
+        sendEmail,
+        skipIcsEmails: graphSyncedEmails(teamsCalendar, ['deleted']),
       }),
       new Promise((resolve) => {
         setTimeout(() => resolve({
           ...emailNotify,
           in_app_error: 'notification timed out — activity was still cancelled',
-        }), 2500);
+        }), notifyTimeoutMs);
       }),
     ]);
   } catch (notifyErr) {
@@ -1134,7 +1190,7 @@ activitiesRouter.delete('/:id', requireCalendarEditor, async (req, res) => {
     summary: `Cancelled activity "${existing.title}"${suffix}`,
     detail: {
       cancelled_activity_ids: deletedIds,
-      notify_email: false,
+      notify_email: sendEmail,
       email_notify: emailNotify
         ? { attempted: emailNotify.attempted, sent: emailNotify.sent, failed: emailNotify.failed, in_app: emailNotify.in_app }
         : null,
@@ -1146,7 +1202,8 @@ activitiesRouter.delete('/:id', requireCalendarEditor, async (req, res) => {
     id,
     title: existing.title,
     removed: deleted,
-    notify_email_requested: false,
+    notify_email_requested: sendEmail,
     email_notify: emailNotify,
+    teams_calendar: teamsCalendar,
   });
 });

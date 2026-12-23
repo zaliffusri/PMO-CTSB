@@ -105,6 +105,9 @@ export const api = {
     registerAdmin: (body) => request('/auth/register-admin', { method: 'POST', body: JSON.stringify(body) }),
     login: (body) => request('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
     microsoftStatus: () => request('/auth/microsoft/status'),
+    microsoftCalendar: () => request('/auth/microsoft/calendar'),
+    microsoftCalendarStart: () => request('/auth/microsoft/calendar/start', { method: 'POST' }),
+    microsoftCalendarDisconnect: () => request('/auth/microsoft/calendar', { method: 'DELETE' }),
     me: () => request('/auth/me'),
     logout: () => request('/auth/logout', { method: 'POST' }),
     changePassword: (body) => request('/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
@@ -167,10 +170,10 @@ export const api = {
       const qs = q.toString();
       return request(`/activities/${id}${qs ? `?${qs}` : ''}`, { method: 'DELETE' });
     },
-    /** Alias — calendar activities are cancelled with in-app notice only (no Outlook/Teams email). */
+    /** Alias — cancel removes the PMO activity and emails Outlook/Teams to drop the meeting. */
     cancel: (id, params = {}) => {
       const q = new URLSearchParams();
-      q.set('notify_email', String(params.notify_email ?? false));
+      q.set('notify_email', String(params.notify_email ?? true));
       return request(`/activities/${id}?${q}`, { method: 'DELETE' });
     },
     mailStatus: () => request('/activities/mail-status'),
@@ -190,6 +193,7 @@ export const api = {
     getPublic: () => request('/settings/public'),
     update: (body) => request('/settings', { method: 'PUT', body: JSON.stringify(body) }),
     testEmail: (body) => request('/settings/test-email', { method: 'POST', body: JSON.stringify(body || {}) }),
+    testTeamsCalendar: (body) => request('/settings/test-teams-calendar', { method: 'POST', body: JSON.stringify(body || {}) }),
   },
   projectTasks: {
     list: (params) => request('/project-tasks?' + (params ? new URLSearchParams(params).toString() : '')),

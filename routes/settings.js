@@ -6,6 +6,11 @@ import { validateEpbtModulesPayload } from '../lib/epbtModules.js';
 import { validateImageDataUrl } from '../lib/validateImageDataUrl.js';
 import { isMailerConfigured, invalidateMailerCache, sendAssignmentEmail } from '../lib/mailer.js';
 import { publicSmtpStatus, resolveSmtpConfig } from '../lib/smtpConfig.js';
+import {
+  publicTeamsCalendarStatus,
+  resolveTeamsCalendarConfig,
+  testTeamsCalendarConnection,
+} from '../lib/teamsCalendarSync.js';
 
 export const settingsRouter = Router();
 
@@ -17,15 +22,25 @@ async function settingsForClient(raw, { includeSecrets = false } = {}) {
   delete s.ms_graph_tenant_id;
   delete s.ms_graph_client_id;
   const azureSecretSet = Boolean(String(s.azure_ad_client_secret || '').trim());
+  const azureCertificateSet = Boolean(
+    String(s.azure_ad_client_certificate || '').trim()
+    && String(s.azure_ad_client_private_key || '').trim(),
+  );
   const azureClientId = String(s.azure_ad_client_id || '').trim();
   delete s.azure_ad_client_secret;
+  delete s.azure_ad_client_certificate;
+  delete s.azure_ad_client_private_key;
+  delete s.ms_calendar_tokens;
   return {
     ...s,
     azure_ad_client_id: azureClientId,
     azure_ad_tenant_id: String(s.azure_ad_tenant_id || 'common').trim() || 'common',
     azure_ad_allow_signup: s.azure_ad_allow_signup !== false,
     azure_ad_secret_set: azureSecretSet,
+    azure_ad_certificate_set: azureCertificateSet,
     azure_ad_configured: Boolean(azureClientId || String(process.env.AZURE_AD_CLIENT_ID || '').trim()),
+    teams_calendar_sync: s.teams_calendar_sync !== false,
+    ...publicTeamsCalendarStatus(await resolveTeamsCalendarConfig()),
     smtp_pass_set: passSet,
     smtp_configured: await isMailerConfigured(),
     smtp_status: await publicSmtpStatus(),
@@ -170,6 +185,21 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
   if (body.clear_azure_ad_secret === true) {
     patch.azure_ad_client_secret = '';
   }
+  if (body.azure_ad_client_certificate !== undefined) {
+    const cert = String(body.azure_ad_client_certificate ?? '');
+    if (cert.trim()) patch.azure_ad_client_certificate = cert.trim();
+  }
+  if (body.azure_ad_client_private_key !== undefined) {
+    const key = String(body.azure_ad_client_private_key ?? '');
+    if (key.trim()) patch.azure_ad_client_private_key = key.trim();
+  }
+  if (body.clear_azure_ad_certificate === true) {
+    patch.azure_ad_client_certificate = '';
+    patch.azure_ad_client_private_key = '';
+  }
+  if (body.teams_calendar_sync !== undefined) {
+    patch.teams_calendar_sync = body.teams_calendar_sync === true || body.teams_calendar_sync === 'true';
+  }
 
   // Changing provider with the old password left in place causes Gmail 535 BadCredentials
   // (e.g. Microsoft 365 password kept after switching back to Gmail).
@@ -199,7 +229,9 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
     summary: 'Updated system settings',
     detail: {
       fields: Object.keys(patch).map((k) => (
-        k === 'smtp_pass' || k === 'azure_ad_client_secret' ? `${k}(updated)` : k
+        k === 'smtp_pass' || k === 'azure_ad_client_secret' || k === 'azure_ad_client_certificate' || k === 'azure_ad_client_private_key'
+          ? `${k}(updated)`
+          : k
       )),
     },
   });
@@ -246,5 +278,19 @@ settingsRouter.post('/test-email', requireAdmin, async (req, res) => {
         ? `Gmail login rejected for ${cfg.user || 'this account'}. Use an App Password created while logged into THAT same Gmail (Google Account → Security → App passwords), then save it again in Settings → Email. Normal Gmail password will not work.`
         : raw,
     });
+  }
+});
+
+/** Admin: confirm Graph app credentials can reach Outlook / Teams calendars. */
+settingsRouter.post('/test-teams-calendar', requireAdmin, async (req, res) => {
+  const mailbox = String(req.body?.mailbox || req.user?.email || '').trim();
+  try {
+    const result = await testTeamsCalendarConnection({ mailbox });
+    res.json(result);
+  } catch (e) {
+    const status = e?.code === 'disabled' || e?.code === 'missing_credentials' || e?.code === 'tenant_guid_required'
+      ? 400
+      : 502;
+    res.status(status).json({ error: e?.message || 'Teams calendar test failed' });
   }
 });

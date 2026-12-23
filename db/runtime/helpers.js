@@ -28,6 +28,7 @@ export function emptyData() {
     attachments: [],
     backlog_comments: [],
     task_time_sessions: [],
+    activity_teams_events: [],
     raid_items: [],
     task_comments: [],
     project_activity: [],

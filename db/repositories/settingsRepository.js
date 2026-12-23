@@ -16,7 +16,8 @@ import { isDbMode, dbSelect, dbInsert, dbUpsert } from '../runtime/query.js';
 
 /** Legacy Graph embed key — ignore as a location; stop reading/writing Graph secrets. */
 const LEGACY_MS_GRAPH_EMBED_KEY = '__pmo_ms_graph__';
-const SECRET_MILEAGE_KEYS = new Set([SMTP_EMBED_KEY, AZURE_AD_EMBED_KEY, LEGACY_MS_GRAPH_EMBED_KEY]);
+const MS_CALENDAR_EMBED_KEY = '__pmo_ms_calendar__';
+const SECRET_MILEAGE_KEYS = new Set([SMTP_EMBED_KEY, AZURE_AD_EMBED_KEY, LEGACY_MS_GRAPH_EMBED_KEY, MS_CALENDAR_EMBED_KEY]);
 
 async function ensureEpbtModulesColumn() {
   try {
@@ -92,7 +93,13 @@ function normalizeSettingsFromRaw(raw = {}) {
       ? String(withSecrets.azure_ad_tenant_id).trim()
       : d.azure_ad_tenant_id,
     azure_ad_client_secret: withSecrets.azure_ad_client_secret != null ? String(withSecrets.azure_ad_client_secret) : d.azure_ad_client_secret,
+    azure_ad_client_certificate: withSecrets.azure_ad_client_certificate != null ? String(withSecrets.azure_ad_client_certificate) : d.azure_ad_client_certificate,
+    azure_ad_client_private_key: withSecrets.azure_ad_client_private_key != null ? String(withSecrets.azure_ad_client_private_key) : d.azure_ad_client_private_key,
     azure_ad_allow_signup: withSecrets.azure_ad_allow_signup !== false,
+    teams_calendar_sync: withSecrets.teams_calendar_sync !== false,
+    ms_calendar_tokens: rawMileage[MS_CALENDAR_EMBED_KEY] && typeof rawMileage[MS_CALENDAR_EMBED_KEY] === 'object'
+      ? rawMileage[MS_CALENDAR_EMBED_KEY]
+      : (raw.ms_calendar_tokens && typeof raw.ms_calendar_tokens === 'object' ? raw.ms_calendar_tokens : {}),
   };
 }
 
@@ -108,6 +115,9 @@ function buildSettingsAppRow(settings) {
     Object.assign(mileage, s.mileage_from_office_km || {});
   }
   delete mileage[LEGACY_MS_GRAPH_EMBED_KEY];
+  if (s.ms_calendar_tokens && typeof s.ms_calendar_tokens === 'object') {
+    mileage[MS_CALENDAR_EMBED_KEY] = s.ms_calendar_tokens;
+  }
   return {
     id: 1,
     activity_locations: s.activity_locations ?? [],
@@ -186,11 +196,29 @@ function mergeSettingsPatch(cur, patch, prevSmtpEmbed) {
     Object.assign(next, applySmtpEmbedToSettings(next, { [SMTP_EMBED_KEY]: prevSmtpEmbed }));
   }
   const prevAzureEmbed = cur?.mileage_from_office_km?.[AZURE_AD_EMBED_KEY];
-  if (prevAzureEmbed && typeof prevAzureEmbed === 'object' && !String(next.azure_ad_client_secret || '').trim()) {
+  if (prevAzureEmbed && typeof prevAzureEmbed === 'object') {
     Object.assign(next, applyAzureAdEmbedToSettings(next, { [AZURE_AD_EMBED_KEY]: prevAzureEmbed }));
     if (!String(next.azure_ad_client_secret || '').trim() && prevAzureEmbed.azure_ad_client_secret) {
       next.azure_ad_client_secret = prevAzureEmbed.azure_ad_client_secret;
     }
+    if (!String(next.azure_ad_client_certificate || '').trim() && prevAzureEmbed.azure_ad_client_certificate) {
+      next.azure_ad_client_certificate = prevAzureEmbed.azure_ad_client_certificate;
+    }
+    if (!String(next.azure_ad_client_private_key || '').trim() && prevAzureEmbed.azure_ad_client_private_key) {
+      next.azure_ad_client_private_key = prevAzureEmbed.azure_ad_client_private_key;
+    }
+  }
+  if (patch.teams_calendar_sync !== undefined) {
+    next.teams_calendar_sync = patch.teams_calendar_sync !== false && patch.teams_calendar_sync !== 'false';
+  }
+  const prevCalendarTokens = cur?.ms_calendar_tokens
+    || cur?.mileage_from_office_km?.[MS_CALENDAR_EMBED_KEY];
+  if (patch.ms_calendar_tokens !== undefined) {
+    next.ms_calendar_tokens = patch.ms_calendar_tokens && typeof patch.ms_calendar_tokens === 'object'
+      ? patch.ms_calendar_tokens
+      : {};
+  } else if (prevCalendarTokens && typeof prevCalendarTokens === 'object') {
+    next.ms_calendar_tokens = prevCalendarTokens;
   }
   delete next.mileage_from_office_km[LEGACY_MS_GRAPH_EMBED_KEY];
   delete next.ms_graph_tenant_id;
@@ -237,6 +265,12 @@ export function createSettingsRepository(ctx, getStore) {
       const prevSmtpEmbed = existing?.mileage_from_office_km?.[SMTP_EMBED_KEY];
       const next = mergeSettingsPatch(cur, patch, prevSmtpEmbed);
       await upsertSettingsAppRow(next);
+    },
+
+    async saveMicrosoftCalendarTokens(tokens) {
+      await this.updateSettings({
+        ms_calendar_tokens: tokens && typeof tokens === 'object' ? tokens : {},
+      });
     },
 
     async appendAuditLog(actor, entry) {

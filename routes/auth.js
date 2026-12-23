@@ -22,6 +22,13 @@ import {
   ssoSuccessRedirect,
   takeOAuthState,
 } from '../lib/microsoftSso.js';
+import {
+  CALENDAR_SCOPES,
+  clearUserCalendarConnection,
+  getUserCalendarConnection,
+  resolveDelegatedCalendarConfig,
+  saveUserCalendarConnection,
+} from '../lib/microsoftCalendarAuth.js';
 
 export const authRouter = Router();
 
@@ -126,6 +133,51 @@ authRouter.get('/microsoft', async (req, res) => {
   return res.redirect(authorizeUrl({ cfg, redirectUri, state, challenge }));
 });
 
+authRouter.get('/microsoft/calendar', requireAuth, async (req, res) => {
+  const connection = await getUserCalendarConnection(req.user.id);
+  const cfg = await resolveDelegatedCalendarConfig();
+  res.json({
+    ...connection,
+    available: Boolean(cfg.ready),
+  });
+});
+
+authRouter.post('/microsoft/calendar/start', requireAuth, async (req, res) => {
+  const front = frontendOrigin(req);
+  const cfg = await resolveDelegatedCalendarConfig();
+  if (!cfg.ready) {
+    return res.status(503).json({ error: 'Microsoft calendar connect needs the Azure app, tenant GUID, and client secret or certificate.' });
+  }
+  const redirectUri = callbackRedirectUri(req, cfg.redirectUri);
+  if (!redirectUri) {
+    return res.status(503).json({ error: 'Microsoft redirect URI is not configured.' });
+  }
+  const { verifier, challenge, state } = createPkce();
+  saveOAuthState(state, {
+    verifier,
+    redirectUri,
+    frontendOrigin: front,
+    intent: 'calendar',
+    userId: req.user.id,
+    userEmail: String(req.user.email || '').trim().toLowerCase(),
+  });
+  return res.json({
+    url: authorizeUrl({
+      cfg,
+      redirectUri,
+      state,
+      challenge,
+      scopes: CALENDAR_SCOPES,
+      prompt: 'consent',
+    }),
+  });
+});
+
+authRouter.delete('/microsoft/calendar', requireAuth, async (req, res) => {
+  await clearUserCalendarConnection(req.user.id);
+  res.json({ connected: false, email: null, connected_at: null });
+});
+
 authRouter.get('/microsoft/callback', async (req, res) => {
   const frontFallback = frontendOrigin(req);
   const fail = (code, storedFront) => res.redirect(ssoErrorRedirect(storedFront || frontFallback, code));
@@ -145,16 +197,35 @@ authRouter.get('/microsoft/callback', async (req, res) => {
     if (!isAzureAdConfigured(cfg)) {
       return fail('not_configured', pending.frontendOrigin);
     }
+    const calendarConnect = pending.intent === 'calendar';
     const tokens = await exchangeAuthorizationCode({
       cfg,
       code,
       redirectUri: pending.redirectUri,
       verifier: pending.verifier,
+      scopes: calendarConnect ? CALENDAR_SCOPES : undefined,
     });
     const idToken = decodeJwtPayload(tokens.id_token) || {};
     const graph = await fetchGraphMe(tokens.access_token);
     const email = emailFromMicrosoftProfile({ idToken, graph });
     const name = nameFromMicrosoftProfile({ idToken, graph, email });
+    if (calendarConnect) {
+      const origin = pending.frontendOrigin || frontFallback;
+      const base = String(origin || '').replace(/\/$/, '') || '';
+      if (!pending.userId || !tokens.refresh_token) {
+        return res.redirect(`${base}/account?calendar=failed`);
+      }
+      const expected = String(pending.userEmail || '').trim().toLowerCase();
+      if (expected && email && expected !== String(email).trim().toLowerCase()) {
+        return res.redirect(`${base}/account?calendar=email_mismatch`);
+      }
+      await saveUserCalendarConnection({
+        userId: pending.userId,
+        email: email || expected,
+        refreshToken: tokens.refresh_token,
+      });
+      return res.redirect(`${base}/account?calendar=connected`);
+    }
     const { user } = await findOrCreateMicrosoftUser(store, {
       email,
       name,
