@@ -201,6 +201,43 @@ export default function CalendarActivityForm({
             End *{' '}
             <input type="datetime-local" value={form.end_at} onChange={(e) => setForm((f) => ({ ...f, end_at: e.target.value }))} required style={inputStyle} />
           </label>
+          {editingActivityId != null && (
+            <fieldset style={{ gridColumn: '1 / -1', border: '1px solid var(--border)', borderRadius: 8, padding: '0.75rem 0.85rem', margin: 0 }}>
+              <legend style={{ padding: '0 0.35rem', fontSize: '0.9rem' }}>Who should get this update?</legend>
+              <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', marginBottom: '0.45rem', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="notify_scope"
+                  value="all"
+                  checked={(form.notify_scope || 'all') === 'all'}
+                  onChange={() => setForm((f) => ({ ...f, notify_scope: 'all' }))}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  All current recipients
+                  <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                    Everyone already on this activity gets the updated meeting.
+                  </span>
+                </span>
+              </label>
+              <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input
+                  type="radio"
+                  name="notify_scope"
+                  value="new"
+                  checked={form.notify_scope === 'new'}
+                  onChange={() => setForm((f) => ({ ...f, notify_scope: 'new' }))}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  Only newly added recipients
+                  <span style={{ display: 'block', color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                    Use this if you forgot someone. Existing people keep the original invite.
+                  </span>
+                </span>
+              </label>
+            </fieldset>
+          )}
           <div style={{ gridColumn: '1 / -1', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.25rem' }}>
             <button type="submit" className="btn btn-primary" disabled={mutating}>
               {mutating ? 'Saving…' : editingActivityId != null ? 'Update activity' : 'Save activity'}

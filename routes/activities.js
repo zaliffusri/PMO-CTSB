@@ -18,6 +18,11 @@ import {
 } from '../lib/activityActorEmbed.js';
 import { nextCalendarSequence } from '../lib/calendarInvite.js';
 import { dispatchActivityNotifications } from '../lib/activityNotify.js';
+import {
+  calendarNotifyScope,
+  newlyAddedGuestEmails,
+  newlyAddedIds,
+} from '../lib/calendarNotifyScope.js';
 import { activityGroupKey, syncActivityTeamsCalendarSafe } from '../lib/teamsCalendarSync.js';
 import { copyAttachments } from '../lib/attachmentCopy.js';
 import { isImageAttachment } from '../lib/attachmentConstants.js';
@@ -955,6 +960,19 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
   await rehomeActivityAttachments(previousGroupIds, createdIds[0]);
 
   const sendEmail = calendarEmailRequested(req.body?.notify_email);
+  const notifyScope = calendarNotifyScope(req.body?.notify_scope);
+  const previousPeopleIds = [];
+  for (const row of previousRows) {
+    if (row.person_id == null) continue;
+    const personId = await resolveActivityPersonId(row.person_id);
+    if (personId) previousPeopleIds.push(personId);
+  }
+  const addedPeopleIds = newlyAddedIds(previousPeopleIds, uniquePeopleIds);
+  const addedGuestEmails = newlyAddedGuestEmails(
+    previousRows.map((row) => row.external_attendees),
+    extForRow,
+  );
+  const notifyNewOnly = notifyScope === 'new';
   const teamsCalendar = await syncActivityTeamsCalendarSafe({
     action: 'update',
     groupId: activityGroupId,
@@ -963,7 +981,7 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
   }, { timeoutMs: 15000 });
   let emailNotify = {
     smtp_configured: await isMailerConfigured(),
-    variant: 'updated',
+    variant: notifyNewOnly ? 'scheduled' : 'updated',
     in_app: 0,
     attempted: 0,
     sent: 0,
@@ -982,13 +1000,15 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
       description: nextDescription || null,
       loggedBy,
       external_attendees: extForRow,
-      variant: 'updated',
+      variant: notifyNewOnly ? 'scheduled' : 'updated',
       calendarUid: activityGroupId,
-      sequence: nextCalendarSequence('update'),
+      sequence: nextCalendarSequence(notifyNewOnly ? 'create' : 'update'),
       activityId: createdRows[0]?.id ?? id,
       sendEmail,
       skipIcsEmails: graphSyncedEmails(teamsCalendar, ['created', 'recreated', 'updated']),
       senderEmail: req.user?.email || null,
+      notifyPersonIds: notifyNewOnly ? addedPeopleIds : null,
+      notifyExternalAttendees: notifyNewOnly ? addedGuestEmails.join(', ') : undefined,
     });
   } catch (notifyErr) {
     console.error('activities PUT notify failed', notifyErr);

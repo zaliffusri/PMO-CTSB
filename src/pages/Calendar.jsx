@@ -72,6 +72,7 @@ export default function Calendar() {
     locationOther: '',
     start_at: '',
     end_at: '',
+    notify_scope: 'all',
   });
   const [personSearch, setPersonSearch] = useState('');
   const [editingActivityId, setEditingActivityId] = useState(null);
@@ -480,6 +481,7 @@ export default function Calendar() {
             start_at: toApiDateTimeValue(form.start_at),
             end_at: toApiDateTimeValue(form.end_at),
             notify_email: true,
+            notify_scope: form.notify_scope === 'new' ? 'new' : 'all',
           });
         } else {
           result = await api.activities.create({
@@ -557,6 +559,7 @@ export default function Calendar() {
           locationOther: '',
           start_at: '',
           end_at: '',
+          notify_scope: 'all',
         });
         setPersonSearch('');
         clearPendingPhotos();
@@ -623,6 +626,7 @@ export default function Calendar() {
       locationOther: '',
       start_at: '',
       end_at: '',
+      notify_scope: 'all',
     }));
     setPersonSearch('');
     clearPendingPhotos();
@@ -649,6 +653,7 @@ export default function Calendar() {
       locationOther: '',
       start_at: `${dateStr}T09:00`,
       end_at: `${dateStr}T17:00`,
+      notify_scope: 'all',
     }));
     setPersonSearch('');
     clearPendingPhotos();
@@ -676,6 +681,7 @@ export default function Calendar() {
       locationOther: custom,
       start_at: toDatetimeLocalValue(a.start_at),
       end_at: toDatetimeLocalValue(a.end_at),
+      notify_scope: 'all',
     });
     setPersonSearch('');
     setEditingActivityId(a.id);
