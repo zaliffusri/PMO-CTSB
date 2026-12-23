@@ -112,7 +112,7 @@ export default function CalendarActivityDetailSheet({
               className="btn btn-secondary"
               onClick={() => onNotify?.(a)}
               disabled={actionPending || !smtpConfigured}
-              title={!smtpConfigured ? 'SMTP is not configured on the server' : undefined}
+              title={!smtpConfigured ? 'Email sending is not ready on the server' : undefined}
             >
               {actionPending ? 'Please wait…' : 'Resend email'}
             </button>

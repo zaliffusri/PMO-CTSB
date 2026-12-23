@@ -74,7 +74,6 @@ export default function Calendar() {
     end_at: '',
   });
   const [personSearch, setPersonSearch] = useState('');
-  const [calendarLink, setCalendarLink] = useState(null);
   const [editingActivityId, setEditingActivityId] = useState(null);
   const [pendingPhotos, setPendingPhotos] = useState([]);
   const clearPendingPhotos = useCallback(() => {
@@ -102,14 +101,6 @@ export default function Calendar() {
   const canSyncRoster = Boolean(
     user && (normalizeRole(user.role) === 'admin' || PMO_ROLES.has(normalizeRole(user.role))),
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    api.auth.microsoftCalendar()
-      .then((row) => { if (!cancelled) setCalendarLink(row); })
-      .catch(() => { if (!cancelled) setCalendarLink({ connected: false }); });
-    return () => { cancelled = true; };
-  }, []);
 
   const loadPeopleRoster = useCallback(async ({ syncIfEmpty = false } = {}) => {
     let roster = await api.people.list({ linked_only: '1' });
@@ -540,7 +531,7 @@ export default function Calendar() {
           ? (graphSynced > 0
             ? ` Email sent to ${emailed} recipient(s).`
             : ` Calendar invite emailed to ${emailed} recipient(s).`)
-          : (emailNotify?.smtp_configured === false ? ' SMTP is not configured, so no Outlook/Teams invite was sent.' : '');
+          : (emailNotify?.smtp_configured === false ? ' No Outlook/Teams invite was sent because SMTP and a Microsoft sender mailbox are not ready.' : '');
         if (inApp > 0) {
           alert(
             isEdit
@@ -734,7 +725,7 @@ export default function Calendar() {
           ? (graphSynced > 0
             ? ` Cancellation emailed to ${emailed} recipient(s).`
             : ` Cancellation emailed to ${emailed} recipient(s).`)
-          : (emailNotify?.smtp_configured === false ? ' SMTP is not configured, so the Outlook/Teams meeting was not cancelled by email.' : '');
+          : (emailNotify?.smtp_configured === false ? ' The Outlook/Teams meeting was not cancelled by email because SMTP and a Microsoft sender mailbox are not ready.' : '');
         if (Number(emailNotify?.in_app) > 0) {
           alert(`Activity cancelled. In-app notification sent to ${emailNotify.in_app} assignee(s).${emailNote}${teamsNote}`);
         } else {
@@ -1174,16 +1165,6 @@ export default function Calendar() {
         month={month}
         year={year}
       />
-      {calendarLink && !calendarLink.connected && (
-        <div className="card section-card calendar-project-filter-banner" role="status">
-          <p className="calendar-project-filter-banner__text">
-            Connect Microsoft from Account and accept Send mail as you, so PMO create, edit, and cancel update Outlook / Teams.
-          </p>
-          <div className="calendar-project-filter-banner__actions">
-            <Link to="/account" className="btn btn-secondary btn-sm">Open Account</Link>
-          </div>
-        </div>
-      )}
       {projectFilterId && (
         <div className="card section-card calendar-project-filter-banner" role="status">
           <p className="calendar-project-filter-banner__text">

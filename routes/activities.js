@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { store } from '../db/store.js';
 import { idsInSameLogicalGroup } from '../lib/activityLogicalGroup.js';
-import { isMailerConfigured, sendTeamScheduleEmail } from '../lib/mailer.js';
+import { isActivityMailAvailable, isMailerConfigured, sendTeamScheduleEmail } from '../lib/mailer.js';
 import { publicSmtpStatus } from '../lib/smtpConfig.js';
 import { buildTeamScheduleEmail } from '../lib/emailTemplates.js';
 import {
@@ -405,7 +405,11 @@ function periodLabelFromRange(fromRaw, toRaw) {
 }
 
 activitiesRouter.get('/mail-status', async (req, res) => {
-  res.json({ smtp_configured: await isMailerConfigured(), ...(await publicSmtpStatus()) });
+  const smtp = await publicSmtpStatus();
+  res.json({
+    ...smtp,
+    smtp_configured: await isActivityMailAvailable(),
+  });
 });
 
 activitiesRouter.get('/schedule-email/preview', requireCalendarEditor, async (req, res) => {
@@ -595,6 +599,7 @@ activitiesRouter.post('/:id/notify', requireCalendarEditor, async (req, res) => 
     activityId: existing.id,
     skipInApp: true,
     sendEmail: true,
+    senderEmail: req.user?.email || null,
   });
 
   res.json({
@@ -779,6 +784,7 @@ activitiesRouter.post('/', requireCalendarEditor, validateBody(createActivitySch
       activityId: created[0]?.id ?? null,
       sendEmail,
       skipIcsEmails: graphSyncedEmails(teamsCalendar, ['created', 'recreated', 'updated']),
+      senderEmail: req.user?.email || null,
     });
   } catch (notifyErr) {
     console.error('activities POST notify failed', notifyErr);
@@ -982,6 +988,7 @@ activitiesRouter.put('/:id', requireCalendarEditor, async (req, res) => {
       activityId: createdRows[0]?.id ?? id,
       sendEmail,
       skipIcsEmails: graphSyncedEmails(teamsCalendar, ['created', 'recreated', 'updated']),
+      senderEmail: req.user?.email || null,
     });
   } catch (notifyErr) {
     console.error('activities PUT notify failed', notifyErr);
@@ -1165,6 +1172,7 @@ activitiesRouter.delete('/:id', requireCalendarEditor, async (req, res) => {
         activityId: id,
         sendEmail,
         skipIcsEmails: graphSyncedEmails(teamsCalendar, ['deleted']),
+        senderEmail: req.user?.email || null,
       }),
       new Promise((resolve) => {
         setTimeout(() => resolve({

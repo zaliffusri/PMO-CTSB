@@ -530,14 +530,14 @@ export default function Account() {
         <section className="ui-card account-section-card">
           <h3 style={{ marginTop: 0, marginBottom: '0.3rem' }}>Outlook / Teams calendar</h3>
           <p style={{ color: 'var(--text-muted)', marginTop: 0, marginBottom: '1rem', fontSize: '0.88rem' }}>
-            Connect your Microsoft account once and accept Send mail as you. After that, PMO calendar create, edit, and cancel send Outlook / Teams meeting mail from your mailbox. Your own Accept is enough.
+            Staff do not need to connect Outlook one by one. PMO sends meeting mail to assignee mailboxes automatically. Connect here only if you want this mailbox to be a sender when SMTP is not set.
           </p>
           <p style={{ marginTop: 0, marginBottom: '1rem', fontSize: '0.9rem' }}>
             Status:{' '}
             <strong>
               {calendarLink.connected
                 ? `Connected as ${calendarLink.email}`
-                : (calendarLink.available ? 'Not connected' : 'Microsoft app is not ready yet')}
+                : (calendarLink.available ? 'Optional sender — not connected' : 'Microsoft app is not ready yet')}
             </strong>
           </p>
           {calendarLink.connected ? (

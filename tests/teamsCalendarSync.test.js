@@ -9,7 +9,12 @@ import {
   resetGraphTokenCache,
 } from '../lib/microsoftGraph.js';
 import { activityIcsUid, buildActivityIcs, graphMeetingOrganizerEmail } from '../lib/calendarInvite.js';
-import { decryptCalendarSecret, encryptCalendarSecret, CALENDAR_SCOPES } from '../lib/microsoftCalendarAuth.js';
+import {
+  decryptCalendarSecret,
+  encryptCalendarSecret,
+  CALENDAR_SCOPES,
+  calendarSenderEmailOrder,
+} from '../lib/microsoftCalendarAuth.js';
 import { sendDelegatedMimeMail } from '../lib/microsoftGraph.js';
 import { buildMeetingMime } from '../lib/microsoftMeetingMail.js';
 
@@ -192,6 +197,19 @@ describe('microsoft meeting mail', () => {
   it('asks for Mail.Send so staff can consent without a tenant admin', () => {
     expect(CALENDAR_SCOPES).toContain('Mail.Send');
     expect(CALENDAR_SCOPES).not.toContain('Calendars.ReadWrite');
+  });
+
+  it('sends invites from another connected mailbox so assignees need not connect', () => {
+    expect(calendarSenderEmailOrder({
+      recipientEmail: 'aina@contoso.com',
+      preferredEmails: ['zaliff@contoso.com'],
+      connectedEmails: ['zaliff@contoso.com', 'aina@contoso.com'],
+    })).toEqual(['zaliff@contoso.com', 'aina@contoso.com']);
+    expect(calendarSenderEmailOrder({
+      recipientEmail: 'aina@contoso.com',
+      preferredEmails: [],
+      connectedEmails: ['zaliff@contoso.com'],
+    })).toEqual(['zaliff@contoso.com']);
   });
 
   it('builds a MIME cancel that Outlook can match', () => {

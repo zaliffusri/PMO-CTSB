@@ -191,9 +191,9 @@ export default function SettingsSso() {
           <h3 className="settings-panel__section-title">Outlook / Teams calendar sync</h3>
           <p className="settings-panel__section-desc">
             When you create, edit, or cancel a PMO calendar activity, C360 sends Outlook / Teams
-            meeting mail from each assignee’s mailbox. Each staff member connects Microsoft from
-            Account and accepts Send mail as you. That uses their own mailbox consent and does
-            not need a tenant admin grant. Staff emails on Team must match their Microsoft 365 mailbox.
+            meeting mail to each assignee automatically. Staff do not need to connect Microsoft.
+            A configured SMTP account, or one connected sender mailbox, is enough. This does not
+            need a tenant admin grant. Staff emails on Team must match their Microsoft 365 mailbox.
           </p>
           <p className="settings-panel__section-desc">
             Status:{' '}
