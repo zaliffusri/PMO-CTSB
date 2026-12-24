@@ -101,6 +101,12 @@ async function request(path, options = {}) {
 }
 
 export const api = {
+  app: {
+    getPublicShell: () => request('/app/public'),
+  },
+  dashboard: {
+    home: () => request('/dashboard/home'),
+  },
   auth: {
     registerAdmin: (body) => request('/auth/register-admin', { method: 'POST', body: JSON.stringify(body) }),
     login: (body) => request('/auth/login', { method: 'POST', body: JSON.stringify(body) }),

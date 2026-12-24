@@ -39,18 +39,15 @@ export default function Dashboard() {
     const toStr = to.toISOString().slice(0, 10);
 
     Promise.all([
-      api.projects.list(),
-      api.projectTasks.list(),
+      api.dashboard.home(),
       api.availability.workload(fromStr, toStr),
-      api.issues.list(),
-      api.backlogs.list(),
     ])
-      .then(([pr, tk, wl, iss, bl]) => {
-        setProjects(pr);
-        setTasks(tk);
+      .then(([home, wl]) => {
+        setProjects(home?.projects || []);
+        setTasks(home?.tasks || []);
+        setIssues(home?.issues || []);
+        setBacklogs(home?.backlogs || []);
         setWorkload(wl?.workload || []);
-        setIssues(iss);
-        setBacklogs(bl);
       })
       .catch(console.error)
       .finally(() => setLoading(false));

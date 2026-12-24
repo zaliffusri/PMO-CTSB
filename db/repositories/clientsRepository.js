@@ -175,6 +175,50 @@ export function createClientsRepository(ctx, getStore) {
       }
     },
 
+    /** project_id → first linked client short_code (batched; avoids N+1 on calendar lists). */
+    async buildClientShortCodeMapForProjects(projectIds = []) {
+      const ids = [...new Set((projectIds || []).map(Number).filter(Number.isFinite))];
+      const map = new Map();
+      if (!ids.length) return map;
+
+      if (!isDbMode()) {
+        const data = getData();
+        for (const pid of ids) {
+          const links = (data.project_clients || []).filter((pc) => Number(pc.project_id) === pid);
+          const clients = links
+            .map((pc) => data.clients.find((c) => Number(c.id) === Number(pc.client_id)))
+            .filter(Boolean)
+            .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+          const code = String(clients[0]?.short_code || '').trim();
+          if (code) map.set(pid, code);
+        }
+        return map;
+      }
+
+      try {
+        const links = await dbSelect('project_clients', { inFilters: { project_id: ids } });
+        if (!links.length) return map;
+        const clientIds = [...new Set(links.map((l) => l.client_id))];
+        const clients = await dbSelect('clients', { inFilters: { id: clientIds } });
+        const clientById = new Map(clients.map((c) => [Number(c.id), c]));
+        const byProject = new Map();
+        for (const link of links) {
+          const pid = Number(link.project_id);
+          if (!byProject.has(pid)) byProject.set(pid, []);
+          const client = clientById.get(Number(link.client_id));
+          if (client) byProject.get(pid).push(client);
+        }
+        for (const pid of ids) {
+          const list = (byProject.get(pid) || []).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+          const code = String(list[0]?.short_code || '').trim();
+          if (code) map.set(pid, code);
+        }
+      } catch (e) {
+        console.warn('buildClientShortCodeMapForProjects failed:', e?.message || e);
+      }
+      return map;
+    },
+
     async getClientIdsForProject(projectId) {
       const clients = await getStore().getClientsForProject(projectId);
       return clients.map((c) => c.id);

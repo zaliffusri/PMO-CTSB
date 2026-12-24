@@ -110,12 +110,10 @@ authRouter.post('/register-admin', async (req, res) => {
 });
 
 authRouter.get('/microsoft/status', async (req, res) => {
-  const cfg = await resolveAzureAdConfig(() => store.getSettings());
-  res.json({
-    configured: isAzureAdConfigured(cfg),
-    source: cfg.source,
-    tenant: cfg.clientId ? (cfg.tenantId || 'common') : null,
-  });
+  const { publicAppShellPayload } = await import('../lib/publicAppShell.js');
+  const shell = await publicAppShellPayload();
+  res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+  res.json(shell.microsoft);
 });
 
 authRouter.get('/microsoft', async (req, res) => {

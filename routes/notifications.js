@@ -35,7 +35,7 @@ async function loadList(uid, unreadOnly) {
   return memoryNotifications(uid, { unreadOnly });
 }
 
-async function loadCount(uid) {
+export async function loadUnreadNotificationCount(uid) {
   if (hasSupabaseClient()) {
     try {
       const remote = await countUnreadNotificationsForUser(uid);
@@ -53,12 +53,17 @@ async function loadCount(uid) {
   return list.length;
 }
 
+const loadCount = loadUnreadNotificationCount;
+
 notificationsRouter.get('/', async (req, res) => {
   const unreadOnly = req.query.unread === '1' || req.query.unread === 'true';
   const uid = Number(req.user.id);
-  // Always 200 — never 503. Missing table / transient errors return [].
   const list = await loadList(uid, unreadOnly);
-  res.json(Array.isArray(list) ? list : []);
+  const items = Array.isArray(list) ? list : [];
+  const unread = unreadOnly
+    ? items.length
+  : await loadCount(uid);
+  res.json({ items, unread: Number(unread) || 0 });
 });
 
 notificationsRouter.get('/count', async (req, res) => {

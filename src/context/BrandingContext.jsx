@@ -27,15 +27,24 @@ function normalizeBranding(data = {}) {
   };
 }
 
+const DEFAULT_MICROSOFT = { configured: false, source: null, tenant: null };
+
 export function BrandingProvider({ children }) {
   const [branding, setBranding] = useState(DEFAULT_BRANDING);
+  const [microsoft, setMicrosoft] = useState(DEFAULT_MICROSOFT);
 
   const reload = useCallback(async () => {
     try {
-      const data = await api.settings.getPublic();
-      setBranding(normalizeBranding(data));
+      const shell = await api.app.getPublicShell();
+      setBranding(normalizeBranding(shell?.branding));
+      setMicrosoft(shell?.microsoft || DEFAULT_MICROSOFT);
     } catch {
-      setBranding(DEFAULT_BRANDING);
+      try {
+        const data = await api.settings.getPublic();
+        setBranding(normalizeBranding(data));
+      } catch {
+        setBranding(DEFAULT_BRANDING);
+      }
     }
   }, []);
 
@@ -43,7 +52,10 @@ export function BrandingProvider({ children }) {
     reload();
   }, [reload]);
 
-  const value = useMemo(() => ({ branding, reload, setBranding }), [branding, reload]);
+  const value = useMemo(
+    () => ({ branding, microsoft, reload, setBranding }),
+    [branding, microsoft, reload],
+  );
 
   return <BrandingContext.Provider value={value}>{children}</BrandingContext.Provider>;
 }

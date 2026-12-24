@@ -11,6 +11,15 @@ function countUnread(list) {
   return (list || []).filter((n) => !n.read_at).length;
 }
 
+function parseNotificationsListResponse(body) {
+  if (Array.isArray(body)) {
+    return { items: body, unread: countUnread(body) };
+  }
+  const items = Array.isArray(body?.items) ? body.items : [];
+  const unread = body?.unread != null ? Number(body.unread) || 0 : countUnread(items);
+  return { items, unread };
+}
+
 function mergeNotification(prev, row) {
   if (!row || row.id == null) return prev;
   const nid = Number(row.id);
@@ -55,7 +64,7 @@ function applyRealtimePayload(payload, setItems, setUnread) {
 }
 
 export function useNotificationsRealtime() {
-  const { user } = useAuth();
+  const { user, realtimeAuth } = useAuth();
   const userId = user?.id != null ? Number(user.id) : null;
 
   const [items, setItems] = useState([]);
@@ -67,10 +76,10 @@ export function useNotificationsRealtime() {
   const refreshTimerRef = useRef(null);
   const tokenRefreshRef = useRef(null);
 
-  const applyList = useCallback((list) => {
+  const applyList = useCallback((list, unreadOverride) => {
     const rows = Array.isArray(list) ? list : [];
     setItems(rows);
-    setUnread(countUnread(rows));
+    setUnread(unreadOverride != null ? Number(unreadOverride) || 0 : countUnread(rows));
   }, []);
 
   const refresh = useCallback(() => {
@@ -80,19 +89,15 @@ export function useNotificationsRealtime() {
       return Promise.resolve();
     }
     setLoadError(false);
-    const load = () =>
-      Promise.all([
-        api.notifications.list(),
-        api.notifications.unreadCount().catch(() => ({ unread: 0 })),
-      ]);
+    const load = () => api.notifications.list();
 
     return load()
       .catch(() => new Promise((resolve, reject) => {
         setTimeout(() => load().then(resolve, reject), 400);
       }))
-      .then(([list, count]) => {
-        applyList(list);
-        if (count && count.unread != null) setUnread(Number(count.unread) || 0);
+      .then((body) => {
+        const { items, unread } = parseNotificationsListResponse(body);
+        applyList(items, unread);
         setLoadError(false);
       })
       .catch(() => {
@@ -133,18 +138,20 @@ export function useNotificationsRealtime() {
     }
 
     // Optional RLS JWT from auth (server-minted). Not a Vercel WebSocket proxy.
-    let accessToken = null;
-    let expiresIn = 3600;
-    try {
-      const me = await api.auth.me();
-      accessToken = me?.supabase_realtime_token || null;
-      expiresIn = Number(me?.supabase_realtime_expires_in) || 3600;
-      if (me?.user?.id != null && Number(me.user.id) !== userId) {
-        setRealtimeActive(false);
-        return false;
+    let accessToken = realtimeAuth?.supabase_realtime_token || null;
+    let expiresIn = Number(realtimeAuth?.supabase_realtime_expires_in) || 3600;
+    if (!accessToken) {
+      try {
+        const me = await api.auth.me();
+        accessToken = me?.supabase_realtime_token || null;
+        expiresIn = Number(me?.supabase_realtime_expires_in) || 3600;
+        if (me?.user?.id != null && Number(me.user.id) !== userId) {
+          setRealtimeActive(false);
+          return false;
+        }
+      } catch {
+        // Still try anon + filter; RLS may block events until token is available
       }
-    } catch {
-      // Still try anon + filter; RLS may block events until token is available
     }
 
     let client;
@@ -201,7 +208,7 @@ export function useNotificationsRealtime() {
     }
 
     return true;
-  }, [teardownRealtime, userId]);
+  }, [realtimeAuth, teardownRealtime, userId]);
 
   useEffect(() => {
     refresh();

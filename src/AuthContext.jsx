@@ -3,8 +3,18 @@ import { AUTH_UNAUTHORIZED_EVENT, api, setAuthToken } from './api';
 
 const AuthContext = createContext(null);
 
+function pickRealtimeAuth(res) {
+  if (!res?.supabase_realtime_token) return null;
+  return {
+    supabase_realtime_token: res.supabase_realtime_token,
+    supabase_realtime_expires_at: res.supabase_realtime_expires_at,
+    supabase_realtime_expires_in: res.supabase_realtime_expires_in,
+  };
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [realtimeAuth, setRealtimeAuth] = useState(null);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -24,11 +34,15 @@ export function AuthProvider({ children }) {
     }
 
     api.auth.me()
-      .then((res) => setUser(res.user))
+      .then((res) => {
+        setUser(res.user);
+        setRealtimeAuth(pickRealtimeAuth(res));
+      })
       .catch(() => {
         console.warn('[PMO Auth] session check failed (cleared token)');
         setAuthToken('');
         setUser(null);
+        setRealtimeAuth(null);
       })
       .finally(() => setChecking(false));
   }, []);
@@ -37,6 +51,7 @@ export function AuthProvider({ children }) {
     const handleUnauthorized = () => {
       setAuthToken('');
       setUser(null);
+      setRealtimeAuth(null);
     };
     window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
     return () => window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
@@ -44,6 +59,7 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(() => ({
     user,
+    realtimeAuth,
     checking,
     isAuthenticated: !!user,
     updateUser(partial) {
@@ -53,12 +69,14 @@ export function AuthProvider({ children }) {
       const res = await api.auth.login({ email, password });
       setAuthToken(res.token);
       setUser(res.user);
+      setRealtimeAuth(pickRealtimeAuth(res));
       return res.user;
     },
     async registerAdmin(name, email, password) {
       const res = await api.auth.registerAdmin({ name, email, password });
       setAuthToken(res.token);
       setUser(res.user);
+      setRealtimeAuth(pickRealtimeAuth(res));
       return res.user;
     },
     async logout() {
@@ -69,8 +87,9 @@ export function AuthProvider({ children }) {
       }
       setAuthToken('');
       setUser(null);
+      setRealtimeAuth(null);
     },
-  }), [user, checking]);
+  }), [user, realtimeAuth, checking]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -142,6 +142,9 @@ async function buildPersonNameCache() {
 
 /** Map project_id → client short_code (one client per project). */
 async function buildClientShortCodeByProjectId(projectIds) {
+  if (typeof store.buildClientShortCodeMapForProjects === 'function') {
+    return store.buildClientShortCodeMapForProjects(projectIds);
+  }
   const map = new Map();
   const ids = [...new Set((projectIds || []).map(Number).filter(Number.isFinite))];
   if (!ids.length) return map;

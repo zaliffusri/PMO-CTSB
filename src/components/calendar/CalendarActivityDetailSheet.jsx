@@ -15,10 +15,8 @@ export default function CalendarActivityDetailSheet({
   onClose,
   onEdit,
   onCancel,
-  onNotify,
   actionPending,
   canEdit,
-  smtpConfigured,
 }) {
   if (!a) return null;
   const rangeLabel = formatActivityTimeRange(a);
@@ -106,15 +104,6 @@ export default function CalendarActivityDetailSheet({
               disabled={actionPending}
             >
               Edit activity
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => onNotify?.(a)}
-              disabled={actionPending || !smtpConfigured}
-              title={!smtpConfigured ? 'Email sending is not ready on the server' : undefined}
-            >
-              {actionPending ? 'Please wait…' : 'Resend email'}
             </button>
             <button
               type="button"

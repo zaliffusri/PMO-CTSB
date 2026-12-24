@@ -91,7 +91,6 @@ export default function Calendar() {
   const [cancelTarget, setCancelTarget] = useState(null);
   const [showReport, setShowReport] = useState(false);
   const [showScheduleEmail, setShowScheduleEmail] = useState(false);
-  const [smtpConfigured, setSmtpConfigured] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importPreview, setImportPreview] = useState(null);
   const importPreviewHasSheetColumn = useMemo(
@@ -163,24 +162,7 @@ export default function Calendar() {
   }, [loadPeopleRoster]);
 
   useEffect(() => {
-    const refreshSmtp = () => {
-      api.activities.mailStatus()
-        .then((r) => setSmtpConfigured(Boolean(r?.smtp_configured)))
-        .catch(() => setSmtpConfigured(false));
-    };
-    refreshSmtp();
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') refreshSmtp();
-    };
-    window.addEventListener('focus', refreshSmtp);
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.removeEventListener('focus', refreshSmtp);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, []);
-
-  useEffect(() => {
+    if (!showForm) return undefined;
     let cancelled = false;
     api.settings
       .get()
@@ -197,7 +179,7 @@ export default function Calendar() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [showForm]);
 
   useLayoutEffect(() => {
     if (!showForm || !activitySites.length) return;
@@ -692,18 +674,6 @@ export default function Calendar() {
     loadPeopleRoster({ syncIfEmpty: true })
       .then(setPeople)
       .catch((e) => console.error(e));
-  };
-
-  const resendActivityEmail = async (a) => {
-    if (!canEditCalendar || !a?.id) return;
-    await runMutation(async () => {
-      try {
-        const result = await api.activities.notify(a.id);
-        alert(`Notification sent to ${result.notified} recipient(s).`);
-      } catch (err) {
-        alert(err.message);
-      }
-    });
   };
 
   const requestCancelActivity = (a) => {
@@ -1516,10 +1486,8 @@ export default function Calendar() {
           onClose={() => setDetailActivityId(null)}
           onEdit={openEditActivity}
           onCancel={requestCancelActivity}
-          onNotify={resendActivityEmail}
           actionPending={mutating}
           canEdit={canEditCalendar}
-          smtpConfigured={smtpConfigured}
         />
       )}
       <CalendarCancelModal

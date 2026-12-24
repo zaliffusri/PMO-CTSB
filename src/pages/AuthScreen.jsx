@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../AuthContext';
-import { api } from '../api';
 import { useBranding } from '../context/BrandingContext';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import PartnerLogos from '../components/PartnerLogos';
@@ -14,7 +13,7 @@ const DEFAULT_AUTH_HERO = '/brand/auth-hero-pm.jpg';
 
 export default function AuthScreen() {
   const { login } = useAuth();
-  const { branding } = useBranding();
+  const { branding, microsoft } = useBranding();
   const { t } = useLocale();
   const [form, setForm] = useState({
     email: DEMO_HINT ? DEMO_EMAIL : '',
@@ -43,10 +42,8 @@ export default function AuthScreen() {
   }, [t]);
 
   useEffect(() => {
-    api.auth.microsoftStatus()
-      .then((s) => setSsoReady(Boolean(s?.configured)))
-      .catch(() => setSsoReady(false));
-  }, []);
+    setSsoReady(Boolean(microsoft?.configured));
+  }, [microsoft]);
 
   const submit = async (e) => {
     e.preventDefault();

@@ -22,14 +22,24 @@ import { adminDbRouter } from './adminDb.js';
 import { attachmentsRouter } from './attachments.js';
 import { timeSessionsRouter } from './timeSessions.js';
 import { pmoExtrasRouter } from './pmoExtras.js';
+import { dashboardRouter } from './dashboard.js';
 import { requireAuth } from '../middleware/requireAuth.js';
+import { publicAppShellPayload } from '../lib/publicAppShell.js';
 
 export { publicBrandingPayload };
 
 export function registerApiRoutes(app, { jsonLimitAttachments = '4mb' } = {}) {
   app.use('/api/auth', authRouter);
   app.get('/api/health', (req, res) => res.json({ ok: true }));
-  app.get('/api/settings/public', async (req, res) => res.json(await publicBrandingPayload()));
+  app.get('/api/app/public', async (req, res) => {
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json(await publicAppShellPayload());
+  });
+  app.get('/api/settings/public', async (req, res) => {
+    const shell = await publicAppShellPayload();
+    res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
+    res.json(shell.branding);
+  });
 
   app.use('/api', requireAuth);
 
@@ -42,6 +52,7 @@ export function registerApiRoutes(app, { jsonLimitAttachments = '4mb' } = {}) {
   app.use('/api/project-tasks', projectTasksRouter);
   app.use('/api/time-sessions', timeSessionsRouter);
   app.use('/api', pmoExtrasRouter);
+  app.use('/api/dashboard', dashboardRouter);
   app.use('/api/issues', issuesRouter);
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/backlogs', backlogsRouter);
