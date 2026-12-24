@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api';
 import {
@@ -10,6 +10,7 @@ import {
 import PageHeader from '../components/PageHeader';
 import WorkspaceBanner from '../components/WorkspaceBanner';
 import PageLoadingState from '../components/PageLoadingState';
+import PageLoadError from '../components/PageLoadError';
 import { OPEN_BACKLOG_STATUSES } from '../../lib/backlogConstants.js';
 import { useLocale } from '../context/LocaleContext';
 import DashboardWeekFeed from '../components/DashboardWeekFeed';
@@ -18,6 +19,25 @@ const OPEN_ISSUE_STATUSES = new Set(['open', 'in_progress', 'waiting_agency']);
 
 const PORTFOLIO_PREVIEW = 8;
 
+async function loadDashboardHome() {
+  try {
+    return await api.dashboard.home();
+  } catch (homeErr) {
+    const [projects, tasks, backlogs] = await Promise.all([
+      api.projects.list(),
+      api.projectTasks.list(),
+      api.backlogs.list(),
+    ]);
+    return {
+      projects: Array.isArray(projects) ? projects : [],
+      tasks: Array.isArray(tasks) ? tasks : [],
+      issues: [],
+      backlogs: Array.isArray(backlogs) ? backlogs : [],
+      fallbackError: homeErr?.message || 'Dashboard summary unavailable',
+    };
+  }
+}
+
 export default function Dashboard() {
   const { t } = useLocale();
   const [projects, setProjects] = useState([]);
@@ -25,12 +45,14 @@ export default function Dashboard() {
   const [workload, setWorkload] = useState([]);
   const [issues, setIssues] = useState([]);
   const [backlogs, setBacklogs] = useState([]);
+  const [serverHelpdeskStats, setServerHelpdeskStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [projectFilter, setProjectFilter] = useState('active');
   const [healthFilter, setHealthFilter] = useState('all');
   const [showAllProjects, setShowAllProjects] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     const from = new Date();
     from.setDate(from.getDate() - 7);
     const to = new Date();
@@ -38,20 +60,33 @@ export default function Dashboard() {
     const fromStr = from.toISOString().slice(0, 10);
     const toStr = to.toISOString().slice(0, 10);
 
+    setLoading(true);
+    setLoadError(null);
+
     Promise.all([
-      api.dashboard.home(),
-      api.availability.workload(fromStr, toStr),
+      loadDashboardHome(),
+      api.availability.workload(fromStr, toStr).catch(() => ({ workload: [] })),
     ])
       .then(([home, wl]) => {
         setProjects(home?.projects || []);
         setTasks(home?.tasks || []);
         setIssues(home?.issues || []);
         setBacklogs(home?.backlogs || []);
+        setServerHelpdeskStats(home?.helpdeskStats || null);
         setWorkload(wl?.workload || []);
+        if ((!home?.projects || home.projects.length === 0) && home?.fallbackError) {
+          setLoadError(home.fallbackError);
+        }
       })
-      .catch(console.error)
+      .catch((err) => {
+        setLoadError(err?.message || 'Could not load dashboard');
+      })
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const enriched = useMemo(() => enrichProjectsWithHealth(projects, tasks), [projects, tasks]);
   const summary = useMemo(() => portfolioSummary(enriched, workload), [enriched, workload]);
@@ -68,15 +103,22 @@ export default function Dashboard() {
     ? filteredProjects
     : filteredProjects.slice(0, PORTFOLIO_PREVIEW);
 
-  const helpdeskStats = useMemo(() => ({
-    open: issues.filter((i) => OPEN_ISSUE_STATUSES.has(i.status)).length,
-    openCr: backlogs.filter((b) => b.item_type === 'cr' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-    openBugs: backlogs.filter((b) => ['bug', 'defect'].includes(b.item_type) && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-    recurring: backlogs.filter((b) => b.item_type === 'recurring' || b.source === 'recurring').length,
-  }), [issues, backlogs]);
+  const helpdeskStats = useMemo(() => {
+    if (serverHelpdeskStats) return serverHelpdeskStats;
+    return {
+      open: issues.filter((i) => OPEN_ISSUE_STATUSES.has(i.status)).length,
+      openCr: backlogs.filter((b) => b.item_type === 'cr' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
+      openBugs: backlogs.filter((b) => ['bug', 'defect'].includes(b.item_type) && OPEN_BACKLOG_STATUSES.has(b.status)).length,
+      recurring: backlogs.filter((b) => b.item_type === 'recurring' || b.source === 'recurring').length,
+    };
+  }, [serverHelpdeskStats, issues, backlogs]);
 
   if (loading) {
     return <PageLoadingState message={t('chrome.loading')} />;
+  }
+
+  if (loadError && projects.length === 0) {
+    return <PageLoadError message={loadError} onRetry={load} />;
   }
 
   return (

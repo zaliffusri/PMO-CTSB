@@ -9,14 +9,45 @@ import {
 } from '../../lib/issueConstants.js';
 import { cleanExternalTicketRef, normalizeBacklogRef } from '../../lib/issueBacklogLink.js';
 import { nextId } from '../runtime/helpers.js';
-import { isDbMode, dbSelect, dbInsert, dbUpdate } from '../runtime/query.js';
+import { isDbMode, dbSelect, dbInsert, dbUpdate, requireSupabase } from '../runtime/query.js';
+
+const ISSUE_PAGE_SIZE = 1000;
 
 export function createIssuesRepository(ctx, getStore) {
   const { getData, save } = ctx;
 
-  async function listIssues() {
-    if (!isDbMode()) return [...(getData().issues || [])];
-    return dbSelect('issues_app', { order: 'id' });
+  async function listIssues(filters = {}) {
+    const columns = filters.columns || '*';
+    if (!isDbMode()) {
+      const rows = [...(getData().issues || [])];
+      if (columns === '*') return rows;
+      const keys = columns.split(',').map((k) => k.trim()).filter(Boolean);
+      return rows.map((row) => {
+        const slim = {};
+        for (const key of keys) slim[key] = row[key];
+        return slim;
+      });
+    }
+
+    const sb = requireSupabase();
+    const all = [];
+    for (let from = 0; ; from += ISSUE_PAGE_SIZE) {
+      const { data, error } = await sb
+        .from('issues_app')
+        .select(columns)
+        .order('id')
+        .range(from, from + ISSUE_PAGE_SIZE - 1);
+      if (error) {
+        if (columns !== '*' && /column|schema cache|PGRST204/i.test(String(error.message || error))) {
+          return listIssues({ ...filters, columns: '*' });
+        }
+        throw error;
+      }
+      const page = data || [];
+      all.push(...page);
+      if (page.length < ISSUE_PAGE_SIZE) break;
+    }
+    return all;
   }
 
   async function listIssuesByIds(ids = []) {
