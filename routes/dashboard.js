@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { store } from '../db/store.js';
 import { OPEN_BACKLOG_STATUSES } from '../lib/backlogConstants.js';
+import { PORTFOLIO_ISSUE_COLUMNS, withPortfolioSignals } from '../lib/projectPortfolio.js';
 
 export const dashboardRouter = Router();
 
@@ -45,7 +46,7 @@ dashboardRouter.get('/home', async (req, res) => {
       async () => {
         try {
           return await store.listProjectTasks({
-            columns: 'id,project_id,task_kind,progress_percent,planned_end_date,status',
+            columns: 'id,project_id,task_kind,progress_percent,planned_end_date,status,estimated_hours',
           });
         } catch {
           return store.listProjectTasks();
@@ -55,7 +56,7 @@ dashboardRouter.get('/home', async (req, res) => {
     ),
     safeLoad(
       'issues',
-      () => store.listIssues({ columns: 'id,status' }),
+      () => store.listIssues({ columns: PORTFOLIO_ISSUE_COLUMNS }),
       [],
     ),
     safeLoad(
@@ -71,10 +72,18 @@ dashboardRouter.get('/home', async (req, res) => {
     ),
   ]);
 
+  const projectRows = (Array.isArray(projects) ? projects : []).filter((p) => p.status !== 'archived');
+  const issueRows = Array.isArray(issues) ? issues : [];
+  const withSignals = await safeLoad(
+    'signals',
+    () => withPortfolioSignals(store, projectRows, { issues: issueRows, includeManager: false }),
+    projectRows,
+  );
+
   res.json({
-    projects: Array.isArray(projects) ? projects : [],
+    projects: withSignals,
     tasks: Array.isArray(tasks) ? tasks : [],
-    issues: Array.isArray(issues) ? issues : [],
+    issues: issueRows.map(({ id, status }) => ({ id, status })),
     backlogs: Array.isArray(backlogs) ? backlogs : [],
     helpdeskStats: helpdeskStatsFrom(
       Array.isArray(issues) ? issues : [],

@@ -27,7 +27,7 @@ export default function Search() {
 
   const groups = [
     { key: 'projects', label: t('search.projects'), href: (r) => `/projects/${r.id}` },
-    { key: 'tasks', label: t('search.tasks'), href: (r) => `/projects/${r.project_id}?tab=tasks` },
+    { key: 'tasks', label: t('search.tasks'), href: (r) => `/projects/${r.project_id}?tab=tasks&task=${r.id}` },
     { key: 'issues', label: t('search.issues'), href: () => '/helpdesk' },
     { key: 'backlogs', label: t('search.backlogs'), href: (r) => `/projects/${r.project_id}?tab=backlog` },
   ];

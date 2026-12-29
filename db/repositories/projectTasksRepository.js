@@ -1,5 +1,5 @@
 import { nextId } from '../runtime/helpers.js';
-import { isDbMode, dbSelect, dbInsert, dbUpdate, dbDelete } from '../runtime/query.js';
+import { isDbMode, dbSelect, dbInsert, dbUpdate, dbDelete, dbDeleteWhere, dbUpdateWhere } from '../runtime/query.js';
 
 export function createProjectTasksRepository(ctx, getStore) {
   const { getData, save } = ctx;
@@ -141,6 +141,19 @@ export function createProjectTasksRepository(ctx, getStore) {
         const i = data.project_tasks.findIndex((t) => Number(t.id) === tid);
         if (i === -1) return false;
         data.project_tasks.splice(i, 1);
+        data.project_tasks = data.project_tasks.map((t) => (
+          Number(t.predecessor_id) === tid ? { ...t, predecessor_id: null } : t
+        ));
+        if (data.task_comments) data.task_comments = data.task_comments.filter((c) => Number(c.task_id) !== tid);
+        if (data.task_time_sessions) {
+          data.task_time_sessions = data.task_time_sessions.filter((s) => Number(s.task_id) !== tid);
+        }
+        if (data.attachments) {
+          data.attachments = data.attachments.filter((a) => !(a.entity_type === 'task' && Number(a.entity_id) === tid));
+        }
+        if (data.notifications) {
+          data.notifications = data.notifications.filter((n) => !(n.entity_type === 'project_task' && Number(n.entity_id) === tid));
+        }
         save();
         return true;
       }
@@ -149,6 +162,12 @@ export function createProjectTasksRepository(ctx, getStore) {
       for (const child of children) {
         await getStore().deleteProjectTask(child.id);
       }
+      const cleanup = (job) => job.catch((e) => console.warn('deleteProjectTask cleanup:', e?.message || e));
+      await cleanup(dbUpdateWhere('project_tasks', { predecessor_id: tid }, { predecessor_id: null }));
+      await cleanup(dbDeleteWhere('task_comments', { task_id: tid }));
+      await cleanup(dbDeleteWhere('attachments_app', { entity_type: 'task', entity_id: tid }));
+      await cleanup(dbDeleteWhere('notifications_app', { entity_type: 'project_task', entity_id: tid }));
+      await cleanup(dbUpdateWhere('task_time_sessions', { task_id: tid, ended_at: null }, { ended_at: new Date().toISOString() }));
       await dbDelete('project_tasks', tid);
       return true;
     },

@@ -137,6 +137,7 @@ export const api = {
   },
   projects: {
     list: () => request('/projects'),
+    portfolio: () => request('/projects?portfolio=1'),
     get: (id) => request(`/projects/${id}`),
     checkShortCode: (code, { excludeId } = {}) => {
       const q = new URLSearchParams({ code: String(code || '') });
@@ -199,6 +200,7 @@ export const api = {
     getPublic: () => request('/settings/public'),
     update: (body) => request('/settings', { method: 'PUT', body: JSON.stringify(body) }),
     testEmail: (body) => request('/settings/test-email', { method: 'POST', body: JSON.stringify(body || {}) }),
+    testTeams: (body) => request('/settings/test-teams', { method: 'POST', body: JSON.stringify(body || {}) }),
     testTeamsCalendar: (body) => request('/settings/test-teams-calendar', { method: 'POST', body: JSON.stringify(body || {}) }),
   },
   projectTasks: {
@@ -242,6 +244,10 @@ export const api = {
     list: (taskId) => request(`/tasks/${taskId}/comments`),
     add: (taskId, body) => request(`/tasks/${taskId}/comments`, { method: 'POST', body: JSON.stringify(body) }),
   },
+  feedback: {
+    get: (token) => request(`/helpdesk-public/feedback/${encodeURIComponent(token)}`),
+    submit: (token, body) => request(`/helpdesk-public/feedback/${encodeURIComponent(token)}`, { method: 'POST', body: JSON.stringify(body) }),
+  },
   issues: {
     list: (params) => request('/issues?' + new URLSearchParams(params || {}).toString()),
     get: (id) => request(`/issues/${id}`),
@@ -251,6 +257,10 @@ export const api = {
     resolve: (id, body) => request(`/issues/${id}/resolve`, { method: 'POST', body: JSON.stringify(body || {}) }),
     promoteToBacklog: (id, body) => request(`/issues/${id}/promote-backlog`, { method: 'POST', body: JSON.stringify(body || {}) }),
     importEticket: (csv) => request('/issues/import-eticket', { method: 'POST', body: JSON.stringify({ csv }) }),
+    activity: (id) => request(`/issues/${id}/activity`),
+    comment: (id, body) => request(`/issues/${id}/comments`, { method: 'POST', body: JSON.stringify({ body }) }),
+    csatLink: (id, email) => request(`/issues/${id}/csat-link`, { method: 'POST', body: JSON.stringify(email ? { email } : {}) }),
+    checkSlaAlerts: () => request('/issues/sla-alerts/check', { method: 'POST' }),
   },
   backlogs: {
     list: (params) => request('/backlogs?' + new URLSearchParams(params || {}).toString()),
@@ -268,6 +278,7 @@ export const api = {
     financeSummary: () => request('/project-phases/finance-summary'),
     create: (body) => request('/project-phases', { method: 'POST', body: JSON.stringify(body) }),
     update: (id, body) => request(`/project-phases/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    delete: (id) => request(`/project-phases/${id}`, { method: 'DELETE' }),
   },
   workPackages: {
     list: (params) => request('/work-packages?' + new URLSearchParams(params || {}).toString()),

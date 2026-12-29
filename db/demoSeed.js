@@ -4,9 +4,11 @@ import { fileURLToPath } from 'url';
 import { hashPassword } from '../lib/auth.js';
 import { saveAttachmentFile } from '../lib/attachmentStorage.js';
 import { templateForClassification } from '../lib/phaseConstants.js';
-import { seedBulkVolumeData } from './demoSeedBulk.js';
+import { ensureDemoShortCodes, seedBulkVolumeData } from './demoSeedBulk.js';
+import { nextBacklogRefNo } from '../lib/issueBacklogLink.js';
+import { createTaskFromBacklog, shouldAutoCreateTask } from '../lib/backlogToTask.js';
 
-export const DEMO_SEED_VERSION = 11;
+export const DEMO_SEED_VERSION = 15;
 
 const DEMO_BRAND_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public/brand');
 
@@ -460,11 +462,32 @@ export async function runRichDemoSeed(store) {
     role: 'user',
     password: 'user123',
   });
+  const zaliffUserId = await ensureUser(store, {
+    name: 'Zaliff Bin Usri',
+    email: 'zaliff@cybersolution.com.my',
+    role: 'pmo',
+    password: 'Helpdesk123',
+  });
+  const nurulUserId = await ensureUser(store, {
+    name: 'Nurul Nabilah',
+    email: 'nurulnabilah@cybersolution.com.my',
+    role: 'user',
+    password: 'Helpdesk123',
+  });
+  const ainaUserId = await ensureUser(store, {
+    name: 'Aina',
+    email: 'aina@cybersolution.com.my',
+    role: 'user',
+    password: 'Helpdesk123',
+  });
 
   const mohId = await store.findOrCreateClient('Ministry of Health');
   const dbklId = await store.findOrCreateClient('DBKL');
   const mbsaId = await store.findOrCreateClient('MBSA (Shah Alam)');
   const uthmId = await store.findOrCreateClient('UTHM');
+  const pengerangId = await store.findOrCreateClient('PBT Pengerang');
+  const mbjbId = await store.findOrCreateClient('MBJB');
+  const mbpgId = await store.findOrCreateClient('MBPG');
 
   const p1 = await store.addPerson({ name: 'Ahmad Rizal', email: 'ahmadrizal@company.com', role: 'Developer' });
   const p2 = await store.addPerson({ name: 'Siti Nur', email: 'sitinu@company.com', role: 'Business Analyst' });
@@ -472,6 +495,24 @@ export async function runRichDemoSeed(store) {
   const p4 = await store.addPerson({ name: 'Priya Sharma', email: 'priyasharma@company.com', role: 'QA Engineer' });
   const p5 = await store.addPerson({ name: 'John Tan', email: 'johntan@company.com', role: 'Tech Lead' });
   const p6 = await store.addPerson({ name: 'Farah Ilyana', email: 'farah@company.com', role: 'Support Engineer' });
+  const zaliffId = await store.addPerson({
+    name: 'Zaliff Bin Usri',
+    email: 'zaliff@cybersolution.com.my',
+    role: 'PMO Officer',
+    user_id: zaliffUserId,
+  });
+  const nurulId = await store.addPerson({
+    name: 'Nurul Nabilah',
+    email: 'nurulnabilah@cybersolution.com.my',
+    role: 'Support Engineer',
+    user_id: nurulUserId,
+  });
+  const ainaId = await store.addPerson({
+    name: 'Aina',
+    email: 'aina@cybersolution.com.my',
+    role: 'Support Engineer',
+    user_id: ainaUserId,
+  });
 
   const projPortal = await store.addProject({
     name: 'PBT Citizen Portal Phase 2',
@@ -817,10 +858,11 @@ export async function runRichDemoSeed(store) {
     description: 'Client requested new export format before UAT sign-off.',
     priority: 'high',
     category: 'change_request',
+    category_details: { purpose: 'Eksport laporan audit ke Excel sebelum UAT disahkan' },
     incident_type: 'change_request',
     module_code: 'PN',
     epbt_module: 'Penilaian',
-    intake_channel: 'email',
+    intake_channel: 'helpdesk',
     client_pic: 'Puan Siti (MBSA)',
     status: 'open',
     project_id: projPortal,
@@ -840,7 +882,7 @@ export async function runRichDemoSeed(store) {
     incident_type: 'inquiry',
     module_code: 'LSN',
     epbt_module: 'Lesen',
-    intake_channel: 'whatsapp',
+    intake_channel: 'helpdesk',
     client_pic: 'DBKL Service Desk',
     status: 'waiting_agency',
     project_id: projMaint,
@@ -849,9 +891,7 @@ export async function runRichDemoSeed(store) {
     reporter_user_id: pmoId,
     external_ticket_ref: 'QA-HD-2026-0091',
     support_level: 'L1',
-    resolution_method: 'whatsapp',
-    resolution_notes: 'Sent step-by-step guide via WhatsApp group',
-    action_taken: 'Shared PDF guide and reset link in WhatsApp group',
+    action_taken: 'Shared the password reset guide on the client ticket and asked the client to confirm the steps',
     l1_assignee_label: 'CTSB | Helpdesk L1',
   });
   const issueData = await store.addIssue({
@@ -865,7 +905,7 @@ export async function runRichDemoSeed(store) {
     epbt_module: 'Cukai',
     intake_channel: 'helpdesk',
     client_pic: 'UTHM Data Team',
-    status: 'open',
+    status: 'in_progress',
     project_id: projMigration,
     client_id: uthmId,
     assignee_person_id: p2,
@@ -874,7 +914,6 @@ export async function runRichDemoSeed(store) {
     support_level: 'L2',
     l1_assignee_label: 'CTSB | Helpdesk L1',
     l2_assignee_label: 'CTSB | Senior Support',
-    backlog_ref: 'PBL-2026-DEMO-01',
   });
   await store.addIssue({
     ticket_no: 'eT-CK-0005',
@@ -885,7 +924,7 @@ export async function runRichDemoSeed(store) {
     incident_type: 'issue',
     module_code: 'CK',
     epbt_module: 'Cukai',
-    intake_channel: 'call',
+    intake_channel: 'helpdesk',
     client_pic: 'MOH Integration Team',
     status: 'resolved',
     project_id: projApi,
@@ -894,9 +933,9 @@ export async function runRichDemoSeed(store) {
     reporter_user_id: pmoId,
     external_ticket_ref: 'QA-HD-2026-0072',
     support_level: 'L1',
-    resolution_method: 'call',
-    resolution_notes: 'Advised client to throttle requests; issue closed on call',
-    action_taken: 'Explained rate limits on call; client adjusted load test script',
+    resolution_method: 'ticket',
+    resolution_notes: 'Advised client to throttle requests; closed on the ticket',
+    action_taken: 'Explained rate limits on the ticket; client adjusted load test script',
     l1_assignee_label: 'CTSB | Helpdesk L1',
   });
 
@@ -921,7 +960,8 @@ export async function runRichDemoSeed(store) {
     title: 'CR-2026-004: Excel export for audit report',
     description: 'Promoted from helpdesk change request.',
     item_type: 'cr',
-    source: 'cr',
+    approval_status: 'approved',
+    source: 'helpdesk',
     status: 'open',
     priority: 'high',
     issue_id: issueCr,
@@ -1003,7 +1043,7 @@ export async function runRichDemoSeed(store) {
     incident_type: 'bug_defect',
     module_code: 'ABB',
     epbt_module: 'Akaun Bil',
-    intake_channel: 'email',
+    intake_channel: 'helpdesk',
     client_pic: 'MBSA Assessment Unit',
     status: 'open',
     project_id: projPortal,
@@ -1064,6 +1104,43 @@ export async function runRichDemoSeed(store) {
     adminId,
   });
 
+  for (const [person_id, role_in_project] of [[zaliffId, 'PMO Officer'], [nurulId, 'Support'], [ainaId, 'Developer']]) {
+    await store.addAssignment({ project_id: projPortal, person_id, role_in_project, allocation_percent: 50 });
+  }
+  const staffTickets = [
+    { ticket_no: 'eT-PP-0901', external_ticket_ref: 'EPBT-2026-00045', title: 'Counter staff cannot open the complaints inbox', category: 'access', category_details: { request_type: 'Tukar peranan', affected_user: 'Kaunter 3, Unit Aduan' }, incident_type: 'service_request', assignee_person_id: nurulId, support_level: 'L1', l1_assignee_label: 'CTSB | Nurul Nabilah' },
+    { ticket_no: 'eT-PP-0902', title: 'Licence renewal page shows a blank form', category: 'defect', category_details: { screen: 'Pembaharuan lesen', affected: 'Satu unit atau jabatan', error_message: 'Tiada mesej, borang kosong' }, incident_type: 'bug_defect', assignee_person_id: ainaId, support_level: 'L2', l1_assignee_label: 'CTSB | Nurul Nabilah', l2_assignee_label: 'CTSB | Aina' },
+  ];
+  for (const t of staffTickets) {
+    await store.addIssue({
+      ...t,
+      description: 'Reported by the council service desk.',
+      priority: 'medium',
+      module_code: 'PP',
+      epbt_module: 'Portal Pengguna',
+      intake_channel: 'helpdesk',
+      client_pic: 'DBKL Service Desk',
+      status: t.support_level === 'L2' ? 'in_progress' : 'open',
+      project_id: projPortal,
+      client_id: dbklId,
+      reporter_user_id: zaliffUserId,
+    });
+  }
+  await store.addProjectTask({
+    project_id: projPortal,
+    name: 'Review UAT sign-off checklist',
+    task_kind: 'task',
+    assignee_id: zaliffId,
+    work_package_id: wpPortal,
+    planned_start_date: dayOffset(0),
+    planned_end_date: dayOffset(5),
+    progress_percent: 0,
+    status: 'new',
+    estimated_hours: 4,
+  });
+
+  await alignCoreDemoWork(store);
+
   const bulkStats = await seedBulkVolumeData(store, {
     adminId,
     pmoId,
@@ -1073,6 +1150,42 @@ export async function runRichDemoSeed(store) {
       projPortal, projApi, projMaint, projMigration, projTender, projMaint2025,
     ],
     createdByUserId: pmoId,
+  });
+
+  await seedOsticketPreviewTickets(store, {
+    adminId,
+    pmoId,
+    p4,
+    p6,
+    projPortal,
+    pengerangId,
+    mbjbId,
+    mbpgId,
+  });
+
+  await store.addIssue({
+    ticket_no: 'eT-CK-0206',
+    title: 'Resit bayaran tidak keluar',
+    description: 'Client submitted a payment receipt issue from the helpdesk portal.',
+    external_ticket_ref: '15001',
+    help_topic: 'Report a Module Problem',
+    osticket_status: 'MSC - Open',
+    osticket_department: 'QA Support',
+    module_code: 'CK',
+    incident_type: 'issue',
+    category: 'other',
+    priority: 'high',
+    severity: 'high',
+    client_priority: 'high',
+    client_severity: 'high',
+    status: 'open',
+    support_level: 'L1',
+    client_id: mbjbId,
+    client_pic: 'JHR_AINA',
+    intake_channel: 'helpdesk',
+    source_system: 'osticket',
+    reporter_user_id: zaliffUserId,
+    billable: false,
   });
 
   await store.addNotification({
@@ -1115,4 +1228,138 @@ export async function runRichDemoSeed(store) {
     blScope,
     bulk: bulkStats,
   };
+}
+
+/** Keep core demo tickets, backlog items and tasks consistent with the live workflow. */
+async function alignCoreDemoWork(store) {
+  const codes = await ensureDemoShortCodes(store);
+  const roster = new Set((await store.listAssignments()).map((a) => `${a.project_id}:${a.person_id}`));
+  const ensureMember = async (projectId, personId) => {
+    if (personId == null || roster.has(`${projectId}:${personId}`)) return;
+    roster.add(`${projectId}:${personId}`);
+    await store.addAssignment({ project_id: projectId, person_id: personId, role_in_project: 'Developer', allocation_percent: 50 });
+  };
+  for (const t of await store.listProjectTasks()) await ensureMember(t.project_id, t.assignee_id);
+
+  const refs = [];
+  for (const row of await store.listBacklogs()) {
+    const b = { ...row };
+    await ensureMember(b.project_id, b.assignee_person_id);
+    const issue = b.issue_id ? await store.findIssueById(b.issue_id) : null;
+    const moduleCode = b.module_code || issue?.module_code || null;
+    const ref_no = nextBacklogRefNo({
+      backlogs: refs,
+      menu: issue ? 'HD' : 'GEN',
+      projectShortCode: codes.get(Number(b.project_id)),
+      moduleCode: moduleCode || 'XXX',
+    });
+    refs.push({ ref_no });
+    const patch = { ref_no };
+    if (issue) {
+      Object.assign(patch, {
+        module_code: moduleCode,
+        client_id: b.client_id || issue.client_id || null,
+        external_ticket_ref: issue.external_ticket_ref || null,
+      });
+      await store.updateIssue(issue.id, { backlog_ref: ref_no, project_id: b.project_id, status: 'in_progress' });
+    }
+    await store.updateBacklog(b.id, patch);
+    const next = { ...b, ...patch };
+    if (shouldAutoCreateTask(next)) {
+      await createTaskFromBacklog(store, next, { assigneeId: next.assignee_person_id, actualHours: next.actual_hours ?? null });
+    }
+  }
+}
+
+async function seedOsticketPreviewTickets(store, ids) {
+  const now = Date.now();
+  const samples = [
+    {
+      ticket_no: 'eT-LA-0201',
+      title: 'BAKI DI LEJAR 611001 DAN 731001 TIDAK SAMA',
+      description: 'Client reported mismatched ledger balances and asked for urgent checking.',
+      external_ticket_ref: '13237',
+      help_topic: 'Report a Module Problem',
+      osticket_status: 'MSC - Acknowledged',
+      osticket_department: 'QA Support',
+      module_code: 'LA',
+      epbt_module: 'Lejer Am',
+      incident_type: 'issue',
+      category: 'other',
+      priority: 'critical',
+      severity: 'high',
+      client_priority: 'critical',
+      client_severity: 'high',
+      status: 'in_progress',
+      support_level: 'L1',
+      client_id: ids.pengerangId,
+      client_pic: 'SHIKIN',
+      client_contact: 'PBT contact on file',
+      billable: false,
+      assignee_person_id: ids.p4,
+      project_id: ids.projPortal,
+    },
+    {
+      ticket_no: 'eT-PP-0202',
+      title: 'Masalah di portal ekhidmat',
+      description: 'Client cannot complete a portal transaction.',
+      external_ticket_ref: '13782',
+      help_topic: 'Report a System Failure',
+      osticket_status: 'MSC - Open',
+      osticket_department: 'QA Support',
+      module_code: 'PP',
+      epbt_module: 'Portal Pengguna',
+      incident_type: 'bug_defect',
+      category: 'defect',
+      priority: 'critical',
+      severity: 'high',
+      client_priority: 'critical',
+      client_severity: 'high',
+      status: 'open',
+      support_level: 'L1',
+      client_id: ids.mbjbId,
+      client_pic: 'JHR_ZARINA',
+      billable: false,
+      assignee_person_id: ids.p6,
+      project_id: ids.projPortal,
+    },
+    {
+      ticket_no: 'eT-WA-0203',
+      title: 'Kontra wang amanah tak tally',
+      description: 'Trust account contra does not tally after month-end.',
+      external_ticket_ref: '14192',
+      help_topic: 'Demand for Data',
+      osticket_status: 'PBT - Awaiting Response',
+      osticket_department: 'QA Support',
+      module_code: 'WA',
+      epbt_module: 'Wang Amanah & Deposit',
+      incident_type: 'issue',
+      category: 'data',
+      priority: 'high',
+      severity: 'high',
+      client_priority: 'high',
+      client_severity: 'high',
+      status: 'waiting_agency',
+      support_level: 'L2',
+      client_id: ids.mbpgId,
+      client_pic: 'JHR_NURUL',
+      billable: false,
+      assignee_person_id: ids.p4,
+      project_id: ids.projPortal,
+    },
+  ];
+
+  for (let i = 0; i < samples.length; i++) {
+    const created = new Date(now - (i + 1) * 60 * 1000).toISOString();
+    await store.addIssue({
+      ...samples[i],
+      intake_channel: 'helpdesk',
+      source_system: 'osticket',
+      reporter_user_id: ids.pmoId,
+      l1_assignee_label: 'CTSB | Helpdesk L1',
+      created_at: created,
+      updated_at: created,
+      submitted_at: created,
+    });
+  }
 }

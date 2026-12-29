@@ -20,7 +20,7 @@ function resolveNotificationLink(n) {
   if ((type === 'project_task' || type === 'task_assigned') && id != null) {
     return '/my-work';
   }
-  if (type === 'issue' || type === 'issue_assigned') {
+  if (type === 'issue' || type.startsWith('issue_')) {
     return id != null ? `/helpdesk?issue=${id}` : '/helpdesk';
   }
   if (type === 'backlog') return '/my-work';
@@ -48,6 +48,18 @@ export default function NotificationBell() {
     loadError,
     refresh,
   } = useNotificationsRealtime();
+
+  useEffect(() => {
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      api.issues.checkSlaAlerts()
+        .then((res) => { if (res?.alerts > 0) refresh(); })
+        .catch(() => {});
+    };
+    const first = setTimeout(check, 5000);
+    const timer = setInterval(check, 10 * 60 * 1000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, [refresh]);
 
   useEffect(() => {
     if (!open) return undefined;

@@ -6,9 +6,10 @@ import { useAuth } from '../AuthContext';
 import UiEmptyState from './UiEmptyState';
 import KpiStrip from './KpiStrip';
 import DataListShell from './DataListShell';
-import EntityAttachments from './EntityAttachments';
 import BacklogDetailModal from './BacklogDetailModal';
 import HoursField from './HoursField';
+import { BacklogTicketSla, backlogTaskSummary, isLinkedToTask } from './BacklogTaskLink';
+import { priorityClass } from '../utils/issueUi';
 import {
   BACKLOG_TYPES,
   BACKLOG_SOURCES,
@@ -22,7 +23,6 @@ import {
 } from '../../lib/backlogConstants.js';
 import { ATTACHMENT_ACCEPT } from '../../lib/attachmentConstants.js';
 import { prepareAttachmentUpload } from '../lib/attachmentUpload.js';
-import { personIdForUser } from '../../lib/permissions.js';
 import { sumHours, formatHours } from '../../lib/hoursUtils.js';
 import { moduleLabelForCode } from '../../lib/epbtModules.js';
 import { useEpbtModules } from '../hooks/useEpbtModules.js';
@@ -38,6 +38,10 @@ function sourceLabel(id) {
 function statusLabel(id) {
   return backlogStatusLabel(id);
 }
+
+const PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+const isQueued = (b) => !isLinkedToTask(b) && OPEN_BACKLOG_STATUSES.has(b.status);
+const isReadyToClose = (b) => isLinkedToTask(b) && b.task_status === 'done' && b.status !== 'closed';
 
 function emptyBacklogForm(workPackageFilter = '') {
   return {
@@ -79,34 +83,26 @@ export default function ProjectBacklogPanel({
   workPackageFilter = '',
   canManage = false,
   onPromoted = null,
+  onItemsChange = null,
   openBacklogId = null,
+  onCloseDeepLink = null,
+  onLinkedChange = null,
 }) {
   const { user } = useAuth();
-  const myPersonId = personIdForUser(user, people);
   const { modules: epbtModules } = useEpbtModules();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filterType, setFilterType] = useState('all');
   const [filterSource, setFilterSource] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [filterStage, setFilterStage] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [attachItem, setAttachItem] = useState(null);
   const [detailItem, setDetailItem] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(() => emptyBacklogForm(workPackageFilter));
   const [pendingFiles, setPendingFiles] = useState([]);
   const [pendingPreviews, setPendingPreviews] = useState([]);
   const { pending: busy, run } = useSubmitLock();
-
-  /** Project team for assignee pickers; keep current assignee if they left the team. */
-  const assigneePeopleFor = (assigneeId, assigneeName) => {
-    const list = [...(people || [])];
-    const id = assigneeId != null && assigneeId !== '' ? Number(assigneeId) : null;
-    if (id != null && Number.isFinite(id) && !list.some((p) => Number(p.id) === id)) {
-      list.push({ id, name: assigneeName || `Person #${id}` });
-    }
-    return list;
-  };
 
   useEffect(() => {
     const next = pendingFiles.map((file, idx) => {
@@ -134,36 +130,51 @@ export default function ProjectBacklogPanel({
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { load(); }, [projectId, workPackageFilter]);
+  useEffect(() => { load(); }, [projectId]);
+
+  useEffect(() => {
+    if (!loading) onItemsChange?.(items);
+  }, [items, loading, onItemsChange]);
 
   useEffect(() => {
     if (!openBacklogId || !items.length) return;
-    const found = items.find((b) => b.id === +openBacklogId);
+    const found = items.find((b) => Number(b.id) === +openBacklogId);
     if (found) setDetailItem(found);
   }, [openBacklogId, items]);
 
-  const canUpdateItem = (item) => canManage || (myPersonId != null && item.assignee_person_id === myPersonId);
+  const closeDetail = () => {
+    setDetailItem(null);
+    if (openBacklogId) onCloseDeepLink?.();
+  };
+
+  const scoped = useMemo(
+    () => (workPackageFilter ? items.filter((b) => Number(b.work_package_id) === +workPackageFilter) : items),
+    [items, workPackageFilter],
+  );
+
   const stats = useMemo(() => {
-    const openItems = items.filter((b) => OPEN_BACKLOG_STATUSES.has(b.status));
-    const typeOf = (b) => normalizeBacklogType(b.item_type);
+    const queued = scoped.filter(isQueued);
+    const countOf = (type) => queued.filter((b) => normalizeBacklogType(b.item_type) === type).length;
     return {
-      open: openItems.length,
-      cr: items.filter((b) => typeOf(b) === 'cr' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-      bugs: items.filter((b) => typeOf(b) === 'bug_defect' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-      changes: items.filter((b) => typeOf(b) === 'changes' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-      estHours: Math.round(sumHours(openItems, 'estimated_hours') * 10) / 10,
-      actHours: Math.round(sumHours(openItems, 'actual_hours') * 10) / 10,
+      queued: queued.length,
+      ready: scoped.filter(isReadyToClose).length,
+      cr: countOf('cr'),
+      bugs: countOf('bug_defect'),
+      changes: countOf('changes'),
+      estHours: Math.round(sumHours(queued, 'estimated_hours') * 10) / 10,
     };
-  }, [items]);
+  }, [scoped]);
 
   const visible = useMemo(() => {
-    let list = items;
-    if (workPackageFilter) list = list.filter((b) => b.work_package_id === +workPackageFilter);
+    let list = scoped;
     if (filterType !== 'all') {
       list = list.filter((b) => normalizeBacklogType(b.item_type) === filterType);
     }
     if (filterSource !== 'all') list = list.filter((b) => b.source === filterSource);
     if (filterStatus !== 'all') list = list.filter((b) => b.status === filterStatus);
+    if (filterStage === 'queued') list = list.filter(isQueued);
+    if (filterStage === 'task') list = list.filter(isLinkedToTask);
+    if (filterStage === 'ready') list = list.filter(isReadyToClose);
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       list = list.filter((b) => (
@@ -176,12 +187,21 @@ export default function ProjectBacklogPanel({
         || String(b.issue_external_ticket_ref || '').toLowerCase().includes(q)
       ));
     }
-    return list;
-  }, [items, filterType, filterSource, filterStatus, workPackageFilter, searchQuery]);
+    const rank = (b) => (b.status === 'closed' ? 10 : 0) + (PRIORITY_RANK[b.priority] ?? 2);
+    return [...list].sort((a, b) => rank(a) - rank(b));
+  }, [scoped, filterType, filterSource, filterStatus, filterStage, searchQuery]);
 
   const handleItemUpdated = (updated) => {
+    const prevItem = items.find((b) => Number(b.id) === Number(updated.id));
     setItems((prev) => prev.map((b) => (b.id === updated.id ? { ...b, ...updated } : b)));
     setDetailItem((prev) => (prev?.id === updated.id ? { ...prev, ...updated } : prev));
+    if (prevItem && (updated.issue_id || updated.task_id)
+      && (prevItem.status !== updated.status
+        || Number(prevItem.assignee_person_id || 0) !== Number(updated.assignee_person_id || 0)
+        || Number(prevItem.work_package_id || 0) !== Number(updated.work_package_id || 0)
+        || Number(prevItem.task_id || 0) !== Number(updated.task_id || 0))) {
+      onLinkedChange?.();
+    }
   };
 
   const openCreateForm = () => {
@@ -193,10 +213,6 @@ export default function ProjectBacklogPanel({
   const submit = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return;
-    if (!form.assignee_person_id) {
-      alert('Assignee is required.');
-      return;
-    }
     if (!form.menu.trim()) {
       alert('Menu is required (used in the reference ID).');
       return;
@@ -216,11 +232,11 @@ export default function ProjectBacklogPanel({
           status: form.status,
           priority: form.priority,
           source: form.source || 'manual',
-          assignee_person_id: +form.assignee_person_id,
+          assignee_person_id: form.assignee_person_id ? +form.assignee_person_id : null,
           estimated_hours: form.estimated_hours || null,
           actual_hours: form.actual_hours || null,
           phase_id: form.phase_id || null,
-          work_package_id: form.work_package_id || workPackageFilter || null,
+          work_package_id: form.work_package_id || null,
         });
         const backlogId = created?.id;
         if (backlogId && pendingFiles.length) {
@@ -251,66 +267,6 @@ export default function ProjectBacklogPanel({
     });
   };
 
-  const patchItem = async (id, partial) => {
-    try {
-      const updated = await api.backlogs.update(id, partial);
-      handleItemUpdated(updated);
-    } catch (err) {
-      alert(err.message);
-    }
-  };
-
-  const decideCr = async (item, decision) => {
-    await run(async () => {
-      try {
-        const updated = await api.backlogs.approve(item.id, { decision });
-        handleItemUpdated(updated);
-      } catch (err) {
-        alert(err.message || 'Failed to record CR decision');
-      }
-    });
-  };
-
-  const promoteTask = async (item) => {
-    if (!confirm(`Promote "${item.title}" to a project task?\n\nThis creates a Task with dates, hours, and assignee from this backlog item.`)) return;
-    await run(async () => {
-      try {
-        const res = await api.backlogs.promoteToTask(item.id, {
-          assignee_id: item.assignee_person_id || null,
-        });
-        const task = res?.task;
-        const taskName = task?.name || item.title;
-        if (typeof onPromoted === 'function') {
-          await onPromoted(task || { id: res?.backlog?.task_id, name: taskName, project_id: item.project_id });
-        } else {
-          alert(`Task created: ${taskName}\nOpen the Tasks tab to see it.`);
-          load();
-        }
-      } catch (err) {
-        alert(err.message || 'Failed to promote backlog to task');
-      }
-    });
-  };
-
-  const deleteItem = async (item) => {
-    if (!item?.id) return;
-    const label = item.ref_no ? `${item.ref_no}: ${item.title}` : item.title;
-    if (!confirm(`Delete backlog item "${label}"?\n\nThis removes comments and attachments. Linked helpdesk refs are cleared.`)) {
-      return;
-    }
-    await run(async () => {
-      try {
-        await api.backlogs.delete(item.id);
-        if (detailItem?.id === item.id) setDetailItem(null);
-        if (attachItem?.id === item.id) setAttachItem(null);
-        setItems((prev) => prev.filter((b) => Number(b.id) !== Number(item.id)));
-        load();
-      } catch (err) {
-        alert(err.message);
-      }
-    });
-  };
-
   if (loading) return <div className="page-loading">Loading backlog…</div>;
 
   return (
@@ -318,18 +274,31 @@ export default function ProjectBacklogPanel({
       <KpiStrip
         aria-label="Backlog summary"
         items={[
-          { id: 'open', label: 'Open backlog', value: stats.open },
+          {
+            id: 'queued',
+            label: 'In backlog',
+            value: stats.queued,
+            onClick: () => setFilterStage((s) => (s === 'queued' ? 'all' : 'queued')),
+            className: filterStage === 'queued' ? 'kpi-strip-item--active' : '',
+          },
           { id: 'cr', label: 'Open CR', value: stats.cr, valueClass: 'pmo-stat-warning' },
           { id: 'bugs', label: 'Open bugs', value: stats.bugs, valueClass: 'pmo-stat-danger' },
           { id: 'changes', label: 'Open changes', value: stats.changes },
-          { id: 'est', label: 'Est hours (open)', value: formatHours(stats.estHours) },
-          { id: 'act', label: 'Actual hours (open)', value: formatHours(stats.actHours) },
+          { id: 'est', label: 'Est hours in backlog', value: formatHours(stats.estHours) },
+          {
+            id: 'ready',
+            label: 'Ready to close',
+            value: stats.ready,
+            onClick: () => setFilterStage((s) => (s === 'ready' ? 'all' : 'ready')),
+            className: filterStage === 'ready' ? 'kpi-strip-item--active' : '',
+          },
         ]}
       />
 
       <div className="section-card__header section-card__header--compact">
         <div>
           <h2 className="section-card__title">Product backlog</h2>
+          <p className="section-card__desc">Review and prioritise requests here, then turn approved work into a task.</p>
         </div>
         {canManage && (
           <div className="card-actions">
@@ -369,6 +338,15 @@ export default function ProjectBacklogPanel({
             </select>
           </label>
           <label className="module-toolbar__field">
+            <span className="module-toolbar__label">Stage</span>
+            <select className="form-field__input helpdesk-filter-input" value={filterStage} onChange={(e) => setFilterStage(e.target.value)}>
+              <option value="all">All stages</option>
+              <option value="queued">In backlog</option>
+              <option value="task">Turned into task</option>
+              <option value="ready">Ready to close</option>
+            </select>
+          </label>
+          <label className="module-toolbar__field">
             <span className="module-toolbar__label">Status</span>
             <select className="form-field__input helpdesk-filter-input" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
               <option value="all">All statuses</option>
@@ -379,14 +357,14 @@ export default function ProjectBacklogPanel({
           </label>
         </div>
         <p className="helpdesk-filter-summary" aria-live="polite">
-          Showing {visible.length} of {items.length} items
+          Showing {visible.length} of {items.length} items · Click an item to view or update it
         </p>
       </div>
 
       {visible.length === 0 ? (
         <UiEmptyState
-          title="No backlog items yet"
-          description={<>Promote an issue from <Link to="/helpdesk">Helpdesk</Link> or add a new item.</>}
+          title={items.length ? 'No matching backlog items' : 'No backlog items yet'}
+          description={items.length ? 'Try changing the filters.' : <>Promote an issue from <Link to="/helpdesk">Helpdesk</Link> or add a new item.</>}
         />
       ) : (
         <DataListShell count={visible.length} total={items.length} comfortable fluid aria-label="Backlog items">
@@ -401,20 +379,18 @@ export default function ProjectBacklogPanel({
               <col className="col-source hide-mobile" />
               <col className="col-assignee" />
               <col className="col-hours" />
-              <col className="col-actions" />
             </colgroup>
             <thead>
               <tr>
                 <th scope="col">Ref</th>
                 <th scope="col">Module</th>
                 <th scope="col" className="pmo-data-list__col-primary">Item</th>
-                <th scope="col">Type</th>
+                <th scope="col">Type / Priority</th>
                 {workPackages.length > 0 && <th scope="col" className="hide-mobile">Phase</th>}
                 <th scope="col">Status</th>
                 <th scope="col" className="hide-mobile">Source</th>
                 <th scope="col">Assignee</th>
                 <th scope="col" title="Estimated / actual hours">Hours</th>
-                <th scope="col">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -423,133 +399,54 @@ export default function ProjectBacklogPanel({
                 const moduleTitle = moduleCode
                   ? moduleLabelForCode(moduleCode, epbtModules)
                   : '';
+                const linked = isLinkedToTask(item);
+                const crState = !linked && (item.status !== 'closed' || item.approval_status === 'rejected') && normalizeBacklogType(item.item_type) === 'cr'
+                  ? (item.approval_status === 'approved' ? 'CR approved' : item.approval_status === 'rejected' ? 'CR rejected' : 'Awaiting CR approval')
+                  : null;
 
                 return (
-                <tr key={item.id}>
+                <tr
+                  key={item.id}
+                  className={`backlog-row${detailItem?.id === item.id ? ' helpdesk-row--selected' : ''}`}
+                  tabIndex={0}
+                  aria-label={`Open ${item.ref_no || ''} ${item.title}`}
+                  onClick={() => setDetailItem(item)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return;
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDetailItem(item);
+                    }
+                  }}
+                >
                   <td className="backlog-table__ref">{item.ref_no || '—'}</td>
                   <td className="backlog-table__module" title={moduleCode || undefined}>
                     {moduleTitle || moduleCode || '—'}
                   </td>
                   <td className="pmo-data-list__primary">
-                    <button type="button" className="helpdesk-title helpdesk-title--link" onClick={() => setDetailItem(item)}>
-                      {item.title}
-                    </button>
-                    {item.task_id ? (
-                      <span className="pmo-data-list__meta">Linked task #{item.task_id}</span>
-                    ) : null}
+                    <span className="backlog-table__title">{item.title}</span>
+                    <BacklogTicketSla item={item} link={false} />
+                    {linked && <span className="pmo-data-list__meta backlog-table__task">{backlogTaskSummary(item)}</span>}
+                    {crState && <span className="pmo-data-list__meta backlog-table__task">{crState}</span>}
                   </td>
-                  <td>{typeLabel(item.item_type)}</td>
+                  <td>
+                    {typeLabel(item.item_type)}
+                    <div className="backlog-table__priority">
+                      <span className={`issue-priority ${priorityClass(item.priority)}`}>{item.priority || 'medium'}</span>
+                    </div>
+                  </td>
                   {workPackages.length > 0 && (
                     <td className="hide-mobile">{item.work_package_name || '—'}</td>
                   )}
                   <td>
-                    {canUpdateItem(item) ? (
-                      <select
-                        className="pmo-cell-select gantt-input gantt-input--select helpdesk-select"
-                        value={item.status}
-                        onChange={(e) => patchItem(item.id, { status: e.target.value })}
-                        aria-label={`Status for ${item.ref_no || item.title}`}
-                      >
-                        {BACKLOG_STATUSES.map((s) => (
-                          <option key={s.id} value={s.id}>{s.label}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className={`backlog-status-badge backlog-status-badge--${backlogStatusTone(item.status)}`}>
-                        {statusLabel(item.status)}
-                      </span>
-                    )}
+                    <span className={`backlog-status-badge backlog-status-badge--${backlogStatusTone(item.status)}`}>
+                      {statusLabel(item.status)}
+                    </span>
                   </td>
                   <td className="hide-mobile">{sourceLabel(item.source)}</td>
-                  <td>
-                    {canManage ? (
-                      <select
-                        className="pmo-cell-select gantt-input gantt-input--select helpdesk-select"
-                        value={item.assignee_person_id || ''}
-                        required
-                        aria-label={`Assignee for ${item.ref_no || item.title}`}
-                        onChange={(e) => {
-                          if (!e.target.value) {
-                            alert('Assignee is required.');
-                            return;
-                          }
-                          patchItem(item.id, { assignee_person_id: +e.target.value });
-                        }}
-                      >
-                        {!item.assignee_person_id && <option value="">Select assignee…</option>}
-                        {assigneePeopleFor(item.assignee_person_id, item.assignee_name).map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      item.assignee_name || '—'
-                    )}
-                  </td>
+                  <td>{item.assignee_name || <span className="pmo-table-muted">Unassigned</span>}</td>
                   <td className="backlog-table__hours">
-                    <HoursField
-                      estimated={item.estimated_hours}
-                      actual={item.actual_hours}
-                      compact
-                      disabled={!canManage && !canUpdateItem(item)}
-                      onEstimatedChange={canManage ? (v) => patchItem(item.id, { estimated_hours: v }) : undefined}
-                      onActualChange={canUpdateItem(item) ? (v) => patchItem(item.id, { actual_hours: v }) : undefined}
-                    />
-                  </td>
-                  <td className="table-actions-col backlog-table__actions">
-                    <div className="pmo-row-actions">
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDetailItem(item)} title="Discussion">
-                      💬{item.comment_count > 0 ? ` ${item.comment_count}` : ''}
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAttachItem(item)} title="Attachments">
-                      📎
-                    </button>
-                    {canManage && normalizeBacklogType(item.item_type) === 'cr' && !item.task_id && item.approval_status !== 'approved' && item.approval_status !== 'rejected' && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => decideCr(item, 'approved')}
-                          disabled={busy}
-                        >
-                          Approve CR
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => decideCr(item, 'rejected')}
-                          disabled={busy}
-                        >
-                          Reject
-                        </button>
-                      </>
-                    )}
-                    {canManage && normalizeBacklogType(item.item_type) === 'cr' && item.approval_status && (
-                      <span className={`backlog-status-badge backlog-status-badge--${item.approval_status === 'approved' ? 'done' : item.approval_status === 'rejected' ? 'closed' : 'open'}`}>
-                        CR {item.approval_status}
-                      </span>
-                    )}
-                    {canManage && !item.task_id && item.status !== 'closed' && (
-                      normalizeBacklogType(item.item_type) === 'cr' && item.approval_status !== 'approved' ? (
-                        <span className="pmo-data-list__meta">Needs CR approval</span>
-                      ) : (
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => promoteTask(item)} disabled={busy}>
-                          → Task
-                        </button>
-                      )
-                    )}
-                    {canManage && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        style={{ color: 'var(--danger)' }}
-                        onClick={() => deleteItem(item)}
-                        disabled={busy}
-                        title="Delete backlog item"
-                      >
-                        Delete
-                      </button>
-                    )}
-                    </div>
+                    <HoursField estimated={item.estimated_hours} actual={item.actual_hours} readOnly />
                   </td>
                 </tr>
                 );
@@ -696,14 +593,13 @@ export default function ProjectBacklogPanel({
                 </div>
                 <div className="form-row form-row-2">
                   <div className="form-field">
-                    <label className="form-field__label">Assignee <span className="form-field__required">*</span></label>
+                    <label className="form-field__label">Assignee</label>
                     <select
                       className="form-field__input"
                       value={form.assignee_person_id}
                       onChange={(e) => setForm((f) => ({ ...f, assignee_person_id: e.target.value }))}
-                      required
                     >
-                      <option value="">Select assignee…</option>
+                      <option value="">Unassigned</option>
                       {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       {!people.length && (
                         <option value="" disabled>Assign people on the People tab first</option>
@@ -722,17 +618,44 @@ export default function ProjectBacklogPanel({
                     </select>
                   </div>
                 </div>
-                <div className="form-field">
-                  <label className="form-field__label">Priority <span className="form-field__required">*</span></label>
-                  <select
-                    className="form-field__input"
-                    value={form.priority}
-                    onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
-                    required
-                  >
-                    {BACKLOG_PRIORITIES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-                  </select>
+                <div className="form-row form-row-2">
+                  <div className="form-field">
+                    <label className="form-field__label">Priority <span className="form-field__required">*</span></label>
+                    <select
+                      className="form-field__input"
+                      value={form.priority}
+                      onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))}
+                      required
+                    >
+                      {BACKLOG_PRIORITIES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                    </select>
+                  </div>
+                  <div className="form-field">
+                    <label className="form-field__label">Estimated hours</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      className="form-field__input"
+                      value={form.estimated_hours}
+                      onChange={(e) => setForm((f) => ({ ...f, estimated_hours: e.target.value }))}
+                    />
+                  </div>
                 </div>
+                {workPackages.length > 0 && (
+                  <div className="form-field">
+                    <label className="form-field__label" htmlFor="backlog-new-phase">Phase</label>
+                    <select
+                      id="backlog-new-phase"
+                      className="form-field__input"
+                      value={form.work_package_id}
+                      onChange={(e) => setForm((f) => ({ ...f, work_package_id: e.target.value }))}
+                    >
+                      <option value="">None</option>
+                      {workPackages.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+                    </select>
+                  </div>
+                )}
                 <div className="form-field">
                   <label className="form-field__label">Notes</label>
                   <textarea
@@ -759,30 +682,22 @@ export default function ProjectBacklogPanel({
           people={people}
           user={user}
           canManage={canManage}
-          onClose={() => setDetailItem(null)}
+          workPackages={workPackages}
+          onClose={closeDetail}
           onUpdated={handleItemUpdated}
+          onPromoted={async (task) => {
+            if (typeof onPromoted === 'function') await onPromoted(task);
+            else load();
+          }}
           onDeleted={(id) => {
-            setDetailItem(null);
+            closeDetail();
             setItems((prev) => prev.filter((b) => Number(b.id) !== Number(id)));
+            if (detailItem.issue_id || detailItem.task_id) onLinkedChange?.();
             load();
           }}
         />
       )}
 
-      {attachItem && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && setAttachItem(null)}>
-          <div className="modal-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-dialog-header project-create-header">
-              <h2 className="modal-dialog-title">{attachItem.ref_no} — attachments</h2>
-              <p className="project-create-subtitle">{attachItem.title}</p>
-              <button type="button" className="modal-dialog-close" onClick={() => setAttachItem(null)} aria-label="Close">×</button>
-            </div>
-            <div className="project-create-panel">
-              <EntityAttachments entityType="backlog" entityId={attachItem.id} />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

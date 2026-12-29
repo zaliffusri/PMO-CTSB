@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   isIssueEligibleForBacklogPromote,
+  isChangeRequestIssue,
   nextSupportLevel,
   helpdeskStageForIssue,
   supportLevelLabel,
+  linkedIssueStatusOptions,
+  issueStatusForBacklogChange,
 } from '../lib/issueWorkflow.js';
 import { canUserPromoteIssueToBacklog } from '../lib/permissions.js';
 
@@ -26,32 +29,62 @@ describe('issueWorkflow support levels', () => {
 });
 
 describe('issueWorkflow backlog eligibility', () => {
-  it('allows open issues at any support level', () => {
-    expect(isIssueEligibleForBacklogPromote({ status: 'open', support_level: 'L1' })).toBe(true);
-    expect(isIssueEligibleForBacklogPromote({ status: 'in_progress', support_level: 'L2' })).toBe(true);
-    expect(isIssueEligibleForBacklogPromote({ status: 'waiting_agency', support_level: 'L3' })).toBe(true);
+  it('allows every open ticket', () => {
+    for (const category of ['defect', 'change_request', 'data', 'support', 'access', 'infrastructure', 'other']) {
+      expect(isIssueEligibleForBacklogPromote({ status: 'open', category })).toBe(true);
+    }
+    expect(isIssueEligibleForBacklogPromote({ status: 'waiting_agency', category: 'data' })).toBe(true);
+  });
+
+  it('recognises change requests by category, or by incident type when the category is Other', () => {
+    expect(isChangeRequestIssue({ category: 'change_request' })).toBe(true);
+    expect(isChangeRequestIssue({ category: 'other', incident_type: 'change_request' })).toBe(true);
+    expect(isChangeRequestIssue({ category: 'support', incident_type: 'change_request' })).toBe(false);
+    expect(isChangeRequestIssue({ category: 'defect' })).toBe(false);
+    expect(isChangeRequestIssue({ category: 'other', incident_type: 'issue' })).toBe(false);
   });
 
   it('rejects resolved or closed issues', () => {
-    expect(isIssueEligibleForBacklogPromote({ status: 'resolved', support_level: 'L1' })).toBe(false);
-    expect(isIssueEligibleForBacklogPromote({ status: 'closed', support_level: 'L3' })).toBe(false);
+    expect(isIssueEligibleForBacklogPromote({ status: 'resolved', category: 'defect' })).toBe(false);
+    expect(isIssueEligibleForBacklogPromote({ status: 'closed', category: 'defect' })).toBe(false);
+  });
+});
+
+describe('linked backlog progress', () => {
+  it('resolves the ticket when backlog work is done and reopens it for rework', () => {
+    expect(issueStatusForBacklogChange('in_progress', 'fixed')).toBe('resolved');
+    expect(issueStatusForBacklogChange('open', 'closed')).toBe('resolved');
+    expect(issueStatusForBacklogChange('resolved', 'closed')).toBeNull();
+    expect(issueStatusForBacklogChange('resolved', 'in_progress')).toBe('in_progress');
+    expect(issueStatusForBacklogChange('closed', 'in_progress')).toBeNull();
+    expect(issueStatusForBacklogChange('in_progress', 'in_progress')).toBeNull();
+  });
+
+  it('only lets the leader close or reopen a finished linked ticket', () => {
+    expect(linkedIssueStatusOptions({ status: 'in_progress' }, 'in_progress', true)).toEqual(['in_progress']);
+    expect(linkedIssueStatusOptions({ status: 'resolved' }, 'fixed', true)).toEqual(['resolved', 'closed', 'in_progress']);
+    expect(linkedIssueStatusOptions({ status: 'closed' }, 'closed', true)).toEqual(['closed', 'in_progress']);
+    expect(linkedIssueStatusOptions({ status: 'resolved' }, 'fixed', false)).toEqual(['resolved']);
   });
 });
 
 describe('canUserPromoteIssueToBacklog', () => {
   const people = [{ id: 1, email: 'dev@company.com', name: 'Dev User', user_id: 2 }];
-  const issue = { status: 'open', support_level: 'L1', reporter_user_id: 99 };
+  const issue = { status: 'open', support_level: 'L1', reporter_user_id: 99, assignee_person_id: 1 };
 
-  it('allows PMO and rostered team members', () => {
+  it('allows the helpdesk leader', () => {
     expect(canUserPromoteIssueToBacklog({ id: 1, role: 'pmo' }, issue, people)).toBe(true);
-    expect(canUserPromoteIssueToBacklog({ id: 2, role: 'user', email: 'dev@company.com' }, issue, people)).toBe(true);
   });
 
-  it('allows the user who logged the ticket', () => {
-    expect(canUserPromoteIssueToBacklog({ id: 99, role: 'user' }, issue, people)).toBe(true);
+  it('allows the L2 assignee only', () => {
+    const dev = { id: 2, role: 'user', email: 'dev@company.com' };
+    expect(canUserPromoteIssueToBacklog(dev, issue, people)).toBe(false);
+    expect(canUserPromoteIssueToBacklog(dev, { ...issue, support_level: 'L2' }, people)).toBe(true);
+    expect(canUserPromoteIssueToBacklog(dev, { ...issue, support_level: 'L2', assignee_person_id: 5 }, people)).toBe(false);
   });
 
-  it('denies users outside the team roster who did not log the ticket', () => {
+  it('denies the reporter and outsiders', () => {
+    expect(canUserPromoteIssueToBacklog({ id: 99, role: 'user' }, issue, people)).toBe(false);
     expect(canUserPromoteIssueToBacklog({ id: 50, role: 'user', email: 'outsider@x.com' }, issue, people)).toBe(false);
   });
 });

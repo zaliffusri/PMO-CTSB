@@ -1,13 +1,16 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, Link, useSearchParams, useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import { inputStyle, tdStyle, thStyle } from '../styles/commonStyles';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import ClientMultiSelect from '../components/ClientMultiSelect';
 import ProjectMiniTimeline from '../components/ProjectMiniTimeline';
 import ProjectTimelinePanel from '../components/ProjectTimelinePanel';
 import PageHeader from '../components/PageHeader';
-import { computeProjectHealth, healthLabel, formatProjectDate, deadlineSummary } from '../../lib/pmoMetrics.js';
+import {
+  computeProjectHealth, healthLabel, formatProjectDate, deadlineSummary,
+  projectHealthSignals, isTaskOverdue, todayIso, progressColor,
+} from '../../lib/pmoMetrics.js';
+import { formatHours } from '../../lib/hoursUtils.js';
 import { useAuth } from '../AuthContext';
 import { canCreateProject, canDeleteProject, canViewFinance } from '../../lib/permissions.js';
 import ProjectBacklogPanel from '../components/ProjectBacklogPanel';
@@ -20,6 +23,9 @@ import ModuleTabs from '../components/ModuleTabs';
 import PageLoadError from '../components/PageLoadError';
 import {
   PROJECT_ENGAGEMENT_TYPES,
+  PROJECT_STATUSES,
+  projectStatusLabel,
+  findProjectManager,
   PROJECT_ASSIGNMENT_ROLES,
   PROJECT_ASSIGNMENT_ROLE_SET,
   PHASE_UI,
@@ -30,7 +36,11 @@ import {
 import { OPEN_BACKLOG_STATUSES } from '../../lib/backlogConstants.js';
 import ProjectRaidPanel from '../components/ProjectRaidPanel';
 import ProjectActivityFeed from '../components/ProjectActivityFeed';
+import ProjectHelpdeskPanel from '../components/ProjectHelpdeskPanel';
+import ProjectCalendarPanel from '../components/ProjectCalendarPanel';
+import ProjectDocumentsPanel from '../components/ProjectDocumentsPanel';
 import { earnedValueFromTasks } from '../../lib/earnedValue.js';
+import { RAID_ENABLED } from '../../lib/raidConstants.js';
 import { useLocale } from '../context/LocaleContext';
 
 const WORKSPACE_TABS = [
@@ -38,12 +48,38 @@ const WORKSPACE_TABS = [
   { id: 'packages', key: 'tab.phases' },
   { id: 'backlog', key: 'tab.backlog' },
   { id: 'tasks', key: 'tab.tasks' },
+  { id: 'helpdesk', key: 'tab.helpdesk' },
   { id: 'delivery', key: 'tab.delivery' },
   { id: 'timeline', key: 'tab.timeline' },
   { id: 'people', key: 'tab.people' },
-  { id: 'raid', key: 'tab.raid' },
+  ...(RAID_ENABLED ? [{ id: 'raid', key: 'tab.raid' }] : []),
   { id: 'activities', key: 'tab.activities' },
+  { id: 'documents', key: 'tab.documents' },
 ];
+
+const PHASE_FILTER_TABS = new Set(['tasks', 'backlog', 'timeline']);
+const asList = (rows) => (Array.isArray(rows) ? rows : []);
+const day = (v) => (v ? String(v).slice(0, 10) : '');
+const tabFrom = (t) => (t && WORKSPACE_TABS.some((x) => x.id === t) ? t : 'overview');
+
+function editFormFrom(p) {
+  return {
+    name: p?.name || '',
+    short_code: p?.short_code || '',
+    description: p?.description || '',
+    status: p?.status || 'active',
+    engagement_type: p?.engagement_type || '',
+    contract_ref: p?.contract_ref || '',
+    program_name: p?.program_name || '',
+    start_date: day(p?.start_date),
+    end_date: day(p?.end_date),
+    client_ids: Array.isArray(p?.client_ids)
+      ? p.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid)).slice(0, 1)
+      : p?.client_id
+        ? [Number(p.client_id)]
+        : [],
+  };
+}
 
 function ProjectDetail() {
   const { id } = useParams();
@@ -95,12 +131,16 @@ function ProjectDetail() {
     });
     setAssignOpen(true);
   };
-  const [activeTab, setActiveTab] = useState(() => {
-    const t = searchParams.get('tab');
-    if (!t || t === 'activities') return 'overview';
-    return WORKSPACE_TABS.some((x) => x.id === t) ? t : 'overview';
-  });
+  const [activeTab, setActiveTab] = useState(() => tabFrom(searchParams.get('tab')));
   const [tasks, setTasks] = useState([]);
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [issues, setIssues] = useState([]);
+  const [issuesLoading, setIssuesLoading] = useState(true);
+  const [raidItems, setRaidItems] = useState([]);
+  const [activityKey, setActivityKey] = useState(0);
+  const [showAllAttention, setShowAllAttention] = useState(false);
+  const detailsRef = useRef(null);
+  const bumpActivity = useCallback(() => setActivityKey((k) => k + 1), []);
   const [backlogItems, setBacklogItems] = useState([]);
   const [phases, setPhases] = useState([]);
   const [workPackages, setWorkPackages] = useState([]);
@@ -109,14 +149,7 @@ function ProjectDetail() {
   const { pending: busy, run } = useSubmitLock();
 
   const [editOpen, setEditOpen] = useState(false);
-  const [editForm, setEditForm] = useState({
-    name: '',
-    description: '',
-    status: 'active',
-    engagement_type: '',
-    program_name: '',
-    client_ids: [],
-  });
+  const [editForm, setEditForm] = useState(() => editFormFrom(null));
 
   const loadClients = useCallback(() => {
     setClientsLoading(true);
@@ -138,24 +171,21 @@ function ProjectDetail() {
     if (!id) return;
     setLoadError(null);
     setLoading(true);
+    setTasks([]);
+    setTasksLoading(true);
+    setIssues([]);
+    setIssuesLoading(true);
+    setRaidItems([]);
+    setBacklogItems([]);
+    setPhases([]);
+    setWorkPackages([]);
 
     // Critical path: open workspace as soon as the project shell is available.
     api.projects.get(id)
       .then((p) => {
         if (!p || p.error) throw new Error(p?.error || 'Project not found');
         setProject(p);
-        setEditForm({
-          name: p?.name || '',
-          description: p?.description || '',
-          status: p?.status || 'active',
-          engagement_type: p?.engagement_type || '',
-          program_name: p?.program_name || '',
-          client_ids: Array.isArray(p?.client_ids)
-            ? p.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid)).slice(0, 1)
-            : p?.client_id
-              ? [Number(p.client_id)]
-              : [],
-        });
+        setEditForm(editFormFrom(p));
         setLoading(false);
 
         // Clients are needed for Edit project — load independently (do not bury failures).
@@ -163,39 +193,33 @@ function ProjectDetail() {
 
         // Stagger secondary loads — parallel fan-out was causing Vercel 504s (auth + heavy enrich).
         const loadWorkspaceSecondary = async () => {
-          try {
-            const [taskList, packageList] = await Promise.all([
-              api.projectTasks.list({ project_id: id }).catch(() => []),
-              api.workPackages.list({ project_id: id }).catch(() => []),
-            ]);
-            setTasks(Array.isArray(taskList) ? taskList : []);
-            setWorkPackages(Array.isArray(packageList) ? packageList : []);
-          } catch (e) {
-            console.warn('workspace tasks/packages:', e?.message || e);
-          }
+          const [taskList, packageList] = await Promise.all([
+            api.projectTasks.list({ project_id: id }).catch(() => []),
+            api.workPackages.list({ project_id: id }).catch(() => []),
+          ]);
+          setTasks(asList(taskList));
+          setTasksLoading(false);
+          setWorkPackages(asList(packageList));
 
-          try {
-            const backlogList = await api.backlogs.list({ project_id: id }).catch(() => []);
-            setBacklogItems(Array.isArray(backlogList) ? backlogList : []);
-          } catch (e) {
-            console.warn('workspace backlog:', e?.message || e);
-          }
+          const [backlogList, phaseList] = await Promise.all([
+            api.backlogs.list({ project_id: id }).catch(() => []),
+            api.projectPhases.list({ project_id: id }).catch(() => []),
+          ]);
+          setBacklogItems(asList(backlogList));
+          setPhases(asList(phaseList));
 
-          try {
-            const phaseList = await api.projectPhases.list({ project_id: id }).catch(() => []);
-            setPhases(Array.isArray(phaseList) ? phaseList : []);
-          } catch (e) {
-            console.warn('workspace phases:', e?.message || e);
-          }
+          const [peopleList, raidList] = await Promise.all([
+            api.people.list().catch(() => []),
+            RAID_ENABLED ? api.raid.list(id).catch(() => []) : [],
+          ]);
+          const peopleRows = asList(peopleList);
+          setAllPeople(peopleRows);
+          setPeople(peopleRows.filter((pe) => !p.members?.some((m) => Number(m.person_id) === Number(pe.id))));
+          setRaidItems(asList(raidList));
 
-          try {
-            const peopleList = await api.people.list().catch(() => []);
-            const peopleRows = Array.isArray(peopleList) ? peopleList : [];
-            setAllPeople(peopleRows);
-            setPeople(peopleRows.filter((pe) => !p.members?.some((m) => Number(m.person_id) === Number(pe.id))));
-          } catch (e) {
-            console.warn('workspace people:', e?.message || e);
-          }
+          const issueList = await api.issues.list({ project_id: id }).catch(() => []);
+          setIssues(asList(issueList));
+          setIssuesLoading(false);
         };
         return loadWorkspaceSecondary();
       })
@@ -208,29 +232,83 @@ function ProjectDetail() {
 
   useEffect(() => { load(); }, [id]);
 
-  const changeTab = useCallback((tab) => {
-    if (tab === 'activities') {
-      navigate(`/calendar?project=${encodeURIComponent(id)}`);
-      return;
+  const reloadTasks = useCallback(async (saved) => {
+    try {
+      setTasks(asList(await api.projectTasks.list({ project_id: id })));
+      if (saved?.timed) {
+        const backlogList = await api.backlogs.list({ project_id: id }).catch(() => null);
+        if (backlogList) setBacklogItems(asList(backlogList));
+      }
+      if (saved?.synced_backlog || saved?.deleted) {
+        const [backlogList, issueList] = await Promise.all([
+          api.backlogs.list({ project_id: id }).catch(() => null),
+          api.issues.list({ project_id: id }).catch(() => null),
+        ]);
+        if (backlogList) setBacklogItems(asList(backlogList));
+        if (issueList) setIssues(asList(issueList));
+      }
+    } catch (e) {
+      console.warn('reload tasks:', e?.message || e);
     }
+    bumpActivity();
+  }, [id, bumpActivity]);
+
+  const reloadLinkedWork = useCallback(async () => {
+    const [taskList, issueList] = await Promise.all([
+      api.projectTasks.list({ project_id: id }).catch(() => null),
+      api.issues.list({ project_id: id }).catch(() => null),
+    ]);
+    if (taskList) setTasks(asList(taskList));
+    if (issueList) setIssues(asList(issueList));
+    bumpActivity();
+  }, [id, bumpActivity]);
+
+  const handlePackagesChange = useCallback((next) => {
+    const rows = asList(next);
+    const before = new Map(workPackages.map((w) => [Number(w.id), w.name]));
+    const after = new Map(rows.map((w) => [Number(w.id), w.name]));
+    setWorkPackages(rows);
+    if (packageFilter && !after.has(Number(packageFilter))) setPackageFilter('');
+    const changed = [...before].some(([wid, name]) => after.get(wid) !== name);
+    if (!changed) return;
+    Promise.all([
+      api.projectTasks.list({ project_id: id }).catch(() => null),
+      api.backlogs.list({ project_id: id }).catch(() => null),
+      api.projectPhases.list({ project_id: id }).catch(() => null),
+    ]).then(([taskList, backlogList, phaseList]) => {
+      if (taskList) setTasks(asList(taskList));
+      if (backlogList) setBacklogItems(asList(backlogList));
+      if (phaseList) setPhases(asList(phaseList));
+      bumpActivity();
+    });
+  }, [id, workPackages, packageFilter, bumpActivity]);
+
+  const reloadMembers = useCallback(async () => {
+    const p = await api.projects.get(id);
+    setProject(p);
+    setPeople(allPeople.filter((pe) => !p.members?.some((m) => Number(m.person_id) === Number(pe.id))));
+    bumpActivity();
+  }, [id, allPeople, bumpActivity]);
+
+  const mergeProject = useCallback((updated) => {
+    setProject((prev) => ({ ...prev, ...updated, members: updated.members ?? prev?.members }));
+    bumpActivity();
+  }, [bumpActivity]);
+
+  const changeTab = useCallback((tab, extra = {}) => {
     setActiveTab(tab);
     const next = new URLSearchParams(searchParams);
     if (!tab || tab === 'overview') next.delete('tab');
     else next.set('tab', tab);
+    next.delete('backlog');
+    next.delete('task');
+    for (const [k, v] of Object.entries(extra)) next.set(k, String(v));
     setSearchParams(next, { replace: true });
-  }, [id, navigate, searchParams, setSearchParams]);
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
-    const t = searchParams.get('tab');
-    if (t === 'activities') {
-      navigate(`/calendar?project=${encodeURIComponent(id)}`, { replace: true });
-      return;
-    }
-    const next = (!t || t === 'activities')
-      ? 'overview'
-      : (WORKSPACE_TABS.some((x) => x.id === t) ? t : 'overview');
-    setActiveTab(next);
-  }, [searchParams, id, navigate]);
+    setActiveTab(tabFrom(searchParams.get('tab')));
+  }, [searchParams]);
 
   const addAssignment = async (e) => {
     e.preventDefault();
@@ -258,14 +336,14 @@ function ProjectDetail() {
           });
         }
         closeAssignModal({ force: true });
-        load();
+        await reloadMembers();
         const en = result?.email_notification;
         if (en && en !== 'sent') {
           const hint = {
             no_recipient:
               'Saved. No notification email: add an email for this person on Team, or use the same name as their system user account.',
             smtp_not_configured: 'Saved. Email is not available until SMTP is configured on the server.',
-            failed: 'Saved, but the notification email could not be sent. Ask an admin to check server logs.',
+            failed: 'Saved, but the notification could not be sent. Ask an admin to check Settings → Teams notifications or Email.',
           }[en];
           if (hint) alert(hint);
         }
@@ -276,46 +354,65 @@ function ProjectDetail() {
   };
 
   const removeAssignment = async (assignId) => {
-    if (!confirm('Remove this team member from the project?')) return;
+    const member = project?.members?.find((m) => Number(m.id) === Number(assignId));
+    const pid = Number(member?.person_id);
+    const openTasks = tasks.filter((t) => t.task_kind !== 'group' && t.status !== 'done' && Number(t.assignee_id) === pid).length;
+    const openBacklog = backlogItems.filter((b) => !b.task_id && OPEN_BACKLOG_STATUSES.has(b.status) && Number(b.assignee_person_id) === pid).length;
+    const warning = openTasks || openBacklog
+      ? `\n\n${member?.name || 'This person'} still has ${[
+        openTasks && `${openTasks} open task${openTasks === 1 ? '' : 's'}`,
+        openBacklog && `${openBacklog} open backlog item${openBacklog === 1 ? '' : 's'}`,
+      ].filter(Boolean).join(' and ')}. Reassign that work, because they will lose access to this project.`
+      : '';
+    if (!confirm(`Remove ${member?.name || 'this team member'} from the project?${warning}`)) return;
     await run(async () => {
       try {
         await api.assignments.delete(assignId);
-        load();
+        await reloadMembers();
       } catch (err) {
         alert(err.message);
       }
     });
   };
 
+  const openWorkWarning = (status) => {
+    if (status !== 'completed' || project?.status === 'completed') return true;
+    const openTasks = tasks.filter((t) => t.task_kind !== 'group' && t.status !== 'done').length;
+    const openTickets = issues.filter((i) => i.status !== 'closed').length;
+    const openBacklog = backlogItems.filter((b) => !b.task_id && !b.issue_id && OPEN_BACKLOG_STATUSES.has(b.status)).length;
+    if (!openTasks && !openTickets && !openBacklog) return true;
+    const parts = [];
+    if (openTasks) parts.push(`${openTasks} open task${openTasks === 1 ? '' : 's'}`);
+    if (openBacklog) parts.push(`${openBacklog} open backlog item${openBacklog === 1 ? '' : 's'}`);
+    if (openTickets) parts.push(`${openTickets} open helpdesk ticket${openTickets === 1 ? '' : 's'}`);
+    return confirm(`This project still has ${parts.join(', ')}.\n\nMark the project as completed anyway?`);
+  };
+
   const saveProjectEdit = async (e) => {
     e.preventDefault();
+    if (editForm.start_date && editForm.end_date && editForm.end_date < editForm.start_date) {
+      alert('End date cannot be before the start date');
+      return;
+    }
+    if (!openWorkWarning(editForm.status)) return;
+    const before = editFormFrom(project);
+    const patch = {
+      name: editForm.name,
+      description: editForm.description || null,
+      status: editForm.status,
+      engagement_type: editForm.engagement_type || null,
+      program_name: editForm.program_name || null,
+      client_ids: editForm.client_ids,
+    };
+    if (editForm.short_code.trim() !== before.short_code) patch.short_code = editForm.short_code.trim();
+    if (editForm.contract_ref.trim() !== before.contract_ref) patch.contract_ref = editForm.contract_ref.trim() || null;
+    if (editForm.start_date !== before.start_date) patch.start_date = editForm.start_date || null;
+    if (editForm.end_date !== before.end_date) patch.end_date = editForm.end_date || null;
     await run(async () => {
       try {
-        const updated = await api.projects.update(id, {
-          name: editForm.name,
-          description: editForm.description || null,
-          status: editForm.status,
-          engagement_type: editForm.engagement_type || null,
-          program_name: editForm.program_name || null,
-          client_ids: editForm.client_ids,
-        });
-        setProject((prev) => ({
-          ...updated,
-          // Keep workspace-only fields the lightweight update response omits.
-          members: updated.members ?? prev?.members,
-          engagement_type: updated?.engagement_type ?? editForm.engagement_type ?? null,
-          program_name: updated?.program_name ?? editForm.program_name ?? null,
-        }));
-        setEditForm({
-          name: updated?.name || '',
-          description: updated?.description || '',
-          status: updated?.status || 'active',
-          engagement_type: updated?.engagement_type ?? editForm.engagement_type ?? '',
-          program_name: updated?.program_name ?? editForm.program_name ?? '',
-          client_ids: Array.isArray(updated?.client_ids)
-            ? updated.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid)).slice(0, 1)
-            : [],
-        });
+        const updated = await api.projects.update(id, patch);
+        mergeProject(updated);
+        setEditForm(editFormFrom(updated));
         setEditOpen(false);
       } catch (err) {
         alert(err.message);
@@ -325,47 +422,46 @@ function ProjectDetail() {
 
   const startProjectEdit = () => {
     changeTab('overview');
-    setEditForm({
-      name: project?.name || '',
-      description: project?.description || '',
-      status: project?.status || 'active',
-      engagement_type: project?.engagement_type || '',
-      program_name: project?.program_name || '',
-      client_ids: Array.isArray(project?.client_ids)
-        ? project.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid)).slice(0, 1)
-        : project?.client_id
-          ? [Number(project.client_id)]
-          : [],
-    });
+    setEditForm(editFormFrom(project));
     setEditOpen(true);
     if (!clients.length || clientsError) loadClients();
+    setTimeout(() => detailsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
 
   const cancelProjectEdit = () => {
     setEditOpen(false);
-    setEditForm({
-      name: project?.name || '',
-      description: project?.description || '',
-      status: project?.status || 'active',
-      engagement_type: project?.engagement_type || '',
-      program_name: project?.program_name || '',
-      client_ids: Array.isArray(project?.client_ids)
-        ? project.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid)).slice(0, 1)
-        : project?.client_id
-          ? [Number(project.client_id)]
-          : [],
+    setEditForm(editFormFrom(project));
+  };
+
+  const toggleArchive = async () => {
+    const archived = project.status === 'archived';
+    const msg = archived
+      ? `Restore "${project.name}" as an active project?`
+      : `Archive "${project.name}"?\n\nIt will be hidden from the default project list. All data is kept and you can restore it later.`;
+    if (!confirm(msg)) return;
+    await run(async () => {
+      try {
+        mergeProject(await api.projects.update(id, { status: archived ? 'active' : 'archived' }));
+      } catch (err) {
+        alert(err.message);
+      }
     });
   };
 
+  const healthSignals = useMemo(
+    () => projectHealthSignals({ milestones: phases, raid: raidItems, issues }),
+    [phases, raidItems, issues],
+  );
+
   const projectHealth = useMemo(
-    () => (project ? computeProjectHealth(project, tasks) : null),
-    [project, tasks],
+    () => (project ? computeProjectHealth(project, tasks, healthSignals) : null),
+    [project, tasks, healthSignals],
   );
 
   const leafTasks = useMemo(
     () => {
       let list = tasks.filter((t) => t.task_kind !== 'group');
-      if (packageFilter) list = list.filter((t) => t.work_package_id === +packageFilter);
+      if (packageFilter) list = list.filter((t) => Number(t.work_package_id) === +packageFilter);
       return list;
     },
     [tasks, packageFilter],
@@ -389,12 +485,74 @@ function ProjectDetail() {
     if (payload.tab) changeTab(payload.tab);
   }, [changeTab]);
 
-  const overdueTasks = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
-    return leafTasks.filter(
-      (t) => t.planned_end_date && t.planned_end_date < today && (t.status || 'new') !== 'done',
-    );
-  }, [leafTasks]);
+  const attentionItems = useMemo(() => {
+    if (!project || project.status === 'completed' || project.status === 'archived') return [];
+    const today = todayIso();
+    const items = [];
+    if (projectHealth?.projectOverdue) {
+      items.push({ key: 'project', name: 'Project is past its planned end date', due: `Ended ${formatProjectDate(project.end_date)}`, tab: 'overview', edit: true });
+    }
+    for (const i of issues) {
+      if (i.status !== 'closed' && i.sla_breached) {
+        items.push({ kind: 'ticket', key: `i${i.id}`, name: `${i.ticket_no || 'Ticket'} · ${i.title}`, due: i.sla_label || 'SLA breached', who: i.assignee_name, href: `/helpdesk?issue=${i.id}` });
+      }
+    }
+    for (const m of phases) {
+      if (m.status === 'completed') continue;
+      const late = m.target_date && day(m.target_date) < today;
+      if (m.status === 'blocked' || late) {
+        items.push({ kind: 'milestone', key: `m${m.id}`, name: `Milestone · ${m.name}`, due: m.status === 'blocked' ? 'Blocked' : `Due ${formatProjectDate(m.target_date)}`, tab: 'delivery' });
+      }
+    }
+    for (const r of raidItems) {
+      if (r.status !== 'closed' && r.kind !== 'assumption' && (r.impact === 'high' || r.impact === 'critical')) {
+        items.push({ kind: 'raid', key: `r${r.id}`, name: `RAID · ${r.title}`, due: `${r.impact === 'critical' ? 'Critical' : 'High'} impact`, who: r.owner_name, tab: 'raid' });
+      }
+    }
+    for (const t of tasks) {
+      if (t.task_kind !== 'group' && isTaskOverdue(t, today)) {
+        items.push({ kind: 'task', key: `t${t.id}`, name: t.name, due: `Due ${formatProjectDate(t.planned_end_date)}`, who: t.assignee_name, tab: 'tasks', extra: { task: t.id } });
+      }
+    }
+    // Interleave categories so one noisy source does not hide the others.
+    const buckets = new Map();
+    for (const item of items) {
+      const k = item.kind || 'project';
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push(item);
+    }
+    const out = [];
+    const lists = ['project', 'task', 'milestone', 'raid', 'ticket'].map((k) => buckets.get(k) || []);
+    for (let i = 0; out.length < items.length; i += 1) {
+      for (const list of lists) if (list[i]) out.push(list[i]);
+    }
+    return out;
+  }, [project, projectHealth, issues, phases, raidItems, tasks]);
+
+  const workload = useMemo(() => {
+    const today = todayIso();
+    const map = new Map();
+    const row = (pid) => {
+      const key = Number(pid);
+      if (!map.has(key)) map.set(key, { open: 0, done: 0, overdue: 0, hoursLeft: 0, tickets: 0 });
+      return map.get(key);
+    };
+    for (const t of tasks) {
+      if (t.task_kind === 'group' || t.assignee_id == null) continue;
+      const w = row(t.assignee_id);
+      if (t.status === 'done') { w.done += 1; continue; }
+      w.open += 1;
+      if (isTaskOverdue(t, today)) w.overdue += 1;
+      const est = Number(t.estimated_hours) || 0;
+      w.hoursLeft += est * (1 - Math.min(100, Math.max(0, Number(t.progress_percent) || 0)) / 100);
+    }
+    for (const i of issues) {
+      if (i.status !== 'closed' && i.assignee_person_id != null) row(i.assignee_person_id).tickets += 1;
+    }
+    return map;
+  }, [tasks, issues]);
+
+  const manager = useMemo(() => findProjectManager(project?.members || []), [project?.members]);
 
   const deadline = useMemo(
     () => (project ? deadlineSummary(project.end_date, project.status) : null),
@@ -421,13 +579,6 @@ function ProjectDetail() {
     return clients.filter((c) => ids.has(Number(c.id))).map((c) => c.name).filter(Boolean);
   }, [project, clients]);
 
-  const statusLabel = (status) => {
-    if (status === 'on-hold') return 'On hold';
-    if (status === 'completed') return 'Completed';
-    if (status === 'active') return 'Active';
-    return status || '—';
-  };
-
   /** People assigned to this project — used for task/backlog assignee pickers. */
   const projectAssignees = useMemo(() => {
     const byId = new Map((allPeople || []).map((p) => [Number(p.id), p]));
@@ -451,29 +602,24 @@ function ProjectDetail() {
 
   const earnedValue = useMemo(() => earnedValueFromTasks(tasks), [tasks]);
 
-  const tabCounts = useMemo(() => ({
-    packages: workPackages.length || null,
-    tasks: leafTasks.length,
-    people: project?.members?.length ?? 0,
-    backlog: backlogItems.filter((b) => OPEN_BACKLOG_STATUSES.has(b.status) && (!packageFilter || b.work_package_id === +packageFilter)).length,
-    delivery: phases.filter((p) => p.status !== 'completed' && (!packageFilter || p.work_package_id === +packageFilter)).length,
-  }), [leafTasks, project, backlogItems, phases, workPackages, packageFilter]);
-
-  const workspaceTabs = useMemo(() => WORKSPACE_TABS.map((tab) => ({
-    id: tab.id,
-    label: tr(tab.key),
-    badge: tab.id === 'packages' ? (tabCounts.packages || null)
-      : tab.id === 'tasks' ? (tabCounts.tasks || null)
-      : tab.id === 'backlog' ? (tabCounts.backlog || null)
-      : tab.id === 'delivery' ? (tabCounts.delivery || null)
-      : tab.id === 'people' ? (tabCounts.people || null)
-      : null,
-  })), [tabCounts, tr]);
+  const workspaceTabs = useMemo(() => {
+    const inPackage = (row) => !packageFilter || Number(row.work_package_id) === +packageFilter;
+    const counts = {
+      packages: workPackages.length,
+      tasks: leafTasks.length,
+      helpdesk: healthSignals.open_tickets,
+      people: project?.members?.length ?? 0,
+      backlog: backlogItems.filter((b) => !b.task_id && OPEN_BACKLOG_STATUSES.has(b.status) && inPackage(b)).length,
+      delivery: phases.filter((p) => p.status !== 'completed').length,
+      raid: raidItems.filter((r) => r.status !== 'closed').length,
+    };
+    return WORKSPACE_TABS.map((tab) => ({ id: tab.id, label: tr(tab.key), badge: counts[tab.id] || null }));
+  }, [leafTasks, project, backlogItems, phases, workPackages, packageFilter, healthSignals, raidItems, tr]);
 
   const deleteProject = async () => {
     if (!canRemoveProject || !project?.id) return;
     const ok = confirm(
-      `Delete project "${project.name}"?\n\nThis permanently removes the project and linked team, tasks, backlog, work packages, phases, and attachments. Calendar activities and helpdesk tickets stay, but are unlinked.`,
+      `Delete project "${project.name}"?\n\nConsider Archive instead if you only want to hide it.\n\nThis permanently removes the project and linked team, tasks, backlog, phases, milestones${RAID_ENABLED ? ', RAID items' : ''} and documents. Calendar activities and helpdesk tickets stay, but are unlinked.`,
     );
     if (!ok) return;
     const typed = window.prompt(`Type DELETE to confirm deleting "${project.name}".`);
@@ -501,8 +647,8 @@ function ProjectDetail() {
       <PageHeader
         compact={false}
         title={project.name}
-        badge={projectHealth && (
-          <span className={`pmo-health-badge pmo-health-${projectHealth.health}`}>
+        badge={projectHealth && !tasksLoading && (
+          <span className={`pmo-health-badge pmo-health-${projectHealth.health}`} title={projectHealth.healthReasons.join(', ') || undefined}>
             {tr(`health.${projectHealth.health}`) || healthLabel(projectHealth.health)}
           </span>
         )}
@@ -510,7 +656,9 @@ function ProjectDetail() {
           <div className="project-header-meta">
             {project.description && <p className="project-header-desc">{project.description}</p>}
             <div className="project-meta-chips">
-              <span className={`dashboard-badge dashboard-badge-${project.status}`}>{project.status}</span>
+              {project.short_code && <span className="project-code">{project.short_code}</span>}
+              <span className={`dashboard-badge dashboard-badge-${project.status}`}>{projectStatusLabel(project.status)}</span>
+              {manager?.name && <span className="project-meta-chip">PM: {manager.name}</span>}
               {project.engagement_type && (
                 <span className="project-meta-chip">{engagementTypeLabel(project.engagement_type)}</span>
               )}
@@ -538,11 +686,21 @@ function ProjectDetail() {
                 <span className={`project-deadline project-deadline--${deadline.tone}`}>{deadline.label}</span>
               )}
             </div>
+            {!tasksLoading && projectHealth?.healthReason && (
+              <p className="project-health-reason project-health-reason--header">{projectHealth.healthReasons.join(' · ')}</p>
+            )}
           </div>
         }
         actions={
           <>
-            <Link to="/gantt" className="btn btn-secondary">Gantt</Link>
+            {canManage && (
+              <button type="button" className="btn btn-secondary" onClick={startProjectEdit} disabled={busy}>Edit project</button>
+            )}
+            {canManage && (
+              <button type="button" className="btn btn-secondary" onClick={toggleArchive} disabled={busy}>
+                {project.status === 'archived' ? 'Restore' : 'Archive'}
+              </button>
+            )}
             {canRemoveProject && (
               <button
                 type="button"
@@ -568,7 +726,7 @@ function ProjectDetail() {
       </div>
 
       <div className="project-workspace-panels">
-      {workPackages.length > 0 && activeTab !== 'packages' && activeTab !== 'overview' && activeTab !== 'delivery' && (
+      {workPackages.length > 0 && PHASE_FILTER_TABS.has(activeTab) && (
         <div className="card section-card module-toolbar-card">
           <div className="module-toolbar">
             <div className="module-toolbar__field">
@@ -586,10 +744,149 @@ function ProjectDetail() {
         </div>
       )}
 
+      {activeTab === 'packages' && (
+        <div className="ui-card section-card">
+          <ProjectWorkPackagesPanel
+            projectId={+id}
+            canManage={canManage}
+            onPackagesChange={handlePackagesChange}
+            onFocusPackage={(wpId) => {
+              setPackageFilter(String(wpId));
+              changeTab('tasks');
+            }}
+          />
+        </div>
+      )}
+
+      {activeTab === 'overview' && projectHealth && (
+        <>
+        <div className="pmo-overview-kpis project-workspace-kpis">
+          <div className="pmo-overview-kpi" title="Weighted by estimated task hours">
+            <span className="pmo-overview-kpi-label">Completion</span>
+            <span className="pmo-overview-kpi-value">{projectHealth.taskCount ? `${projectHealth.progress}%` : '—'}</span>
+            <div className="pmo-progress-bar project-workspace-progress" aria-hidden>
+              <div
+                className="pmo-progress-fill"
+                style={{ width: `${projectHealth.progress}%`, background: progressColor(projectHealth.health) }}
+              />
+            </div>
+          </div>
+          <div className="pmo-overview-kpi">
+            <span className="pmo-overview-kpi-label">Tasks</span>
+            <span className="pmo-overview-kpi-value">{projectHealth.taskCount}</span>
+          </div>
+          <div className={`pmo-overview-kpi ${projectHealth.overdueTasks ? 'pmo-overview-kpi--warn' : ''}`}>
+            <span className="pmo-overview-kpi-label">Overdue</span>
+            <span className="pmo-overview-kpi-value">{projectHealth.overdueTasks}</span>
+          </div>
+          <div className="pmo-overview-kpi">
+            <span className="pmo-overview-kpi-label">Team</span>
+            <span className="pmo-overview-kpi-value">{project.members?.length ?? 0}</span>
+          </div>
+          <div className={`pmo-overview-kpi ${healthSignals.breached_tickets ? 'pmo-overview-kpi--warn' : ''}`} title={`${healthSignals.breached_tickets} SLA breached`}>
+            <span className="pmo-overview-kpi-label">Open tickets</span>
+            <span className="pmo-overview-kpi-value">{issuesLoading ? '…' : healthSignals.open_tickets}</span>
+          </div>
+          <div className="pmo-overview-kpi" title="Earned value from task hours">
+            <span className="pmo-overview-kpi-label">CPI / SPI</span>
+            <span className="pmo-overview-kpi-value">
+              {earnedValue.cpi != null ? earnedValue.cpi : '—'} / {earnedValue.spi != null ? earnedValue.spi : '—'}
+            </span>
+          </div>
+        </div>
+
+        {attentionItems.length > 0 && (
+          <div className="ui-card section-card project-attention-card project-attention-card--top">
+            <div className="section-card__header section-card__header--compact">
+              <div>
+                <h2 className="section-card__title">Needs attention</h2>
+                <p className="section-card__desc">{attentionItems.length} item{attentionItems.length === 1 ? '' : 's'}</p>
+              </div>
+            </div>
+            <ul className="project-attention-list project-attention-list--grid">
+              {(showAllAttention ? attentionItems : attentionItems.slice(0, 6)).map((item) => (
+                <li key={item.key}>
+                  <button
+                    type="button"
+                    className="project-attention-item"
+                    onClick={() => {
+                      if (item.href) navigate(item.href);
+                      else if (item.edit) { if (canManage) startProjectEdit(); else changeTab('timeline'); }
+                      else changeTab(item.tab, item.extra);
+                    }}
+                  >
+                    <span className="project-attention-name">{item.name}</span>
+                    <span className="project-attention-due">{item.due}</span>
+                    {item.who && <span className="project-attention-assignee">{item.who}</span>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {attentionItems.length > 6 && (
+              <div className="project-attention-more">
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowAllAttention((v) => !v)}>
+                  {showAllAttention ? 'Show less' : `Show all (${attentionItems.length})`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <ProjectOverviewCharts
+          tasks={tasks}
+          workPackages={workPackages}
+          phases={phases}
+          backlogItems={backlogItems}
+          progress={projectHealth.progress}
+          health={projectHealth.health}
+          onDrillDown={handleChartDrillDown}
+        />
+        </>
+      )}
+
+      {activeTab === 'overview' && (
+        <div className="project-overview-grid">
+          <div className="ui-card section-card">
+            <div className="section-card__header section-card__header--compact">
+              <h2 className="section-card__title">Timeline preview</h2>
+            </div>
+            <div className="project-overview-timeline">
+              <ProjectMiniTimeline tasks={tasks} projectName={project.name} compact />
+            </div>
+            <div className="project-overview-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeTab('timeline')}>Full timeline</button>
+              <Link to="/gantt" className="btn btn-secondary btn-sm">Portfolio Gantt</Link>
+            </div>
+          </div>
+
+          <div className="ui-card section-card">
+            <div className="section-card__header section-card__header--compact">
+              <h2 className="section-card__title">Team</h2>
+              <p className="section-card__desc">{project.members?.length ?? 0} assigned</p>
+            </div>
+            {!project.members?.length ? (
+              <p className="project-overview-empty">No one assigned yet.</p>
+            ) : (
+              <ul className="project-team-preview">
+                {project.members.slice(0, 5).map((m) => (
+                  <li key={m.id} className="project-team-preview__row">
+                    <span className="project-team-preview__name">{m.name}</span>
+                    <span className="project-team-preview__role">{m.role_in_project || 'Member'}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="project-overview-actions">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeTab('people')}>{canManage ? 'Manage team' : 'View team'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {activeTab === 'overview' && (
         <div className="ui-card section-card" style={{ padding: '1rem 1.15rem', marginBottom: '1rem' }}>
           <h2 className="section-card__title">Activity</h2>
-          <ProjectActivityFeed projectId={id} />
+          <ProjectActivityFeed projectId={id} refreshKey={activityKey} />
         </div>
       )}
 
@@ -597,18 +894,12 @@ function ProjectDetail() {
         <ProjectEotPanel
           project={project}
           canManage={canManage}
-          onUpdated={(updated) => {
-            setProject((prev) => ({
-              ...prev,
-              ...updated,
-              members: updated.members ?? prev?.members,
-            }));
-          }}
+          onUpdated={mergeProject}
         />
       )}
 
       {activeTab === 'overview' && (
-        <div className={`ui-card section-card project-details-card${editOpen ? ' project-details-card--editing' : ''}`}>
+        <div ref={detailsRef} className={`ui-card section-card project-details-card${editOpen ? ' project-details-card--editing' : ''}`}>
           <div className="section-card__header section-card__header--compact">
             <div>
               <h2 className="section-card__title">Project details</h2>
@@ -681,10 +972,44 @@ function ProjectDetail() {
                     onChange={(e) => setEditForm((f) => ({ ...f, status: e.target.value }))}
                     className="ui-input form-field__input"
                   >
-                    <option value="active">Active</option>
-                    <option value="on-hold">On hold</option>
-                    <option value="completed">Completed</option>
+                    {PROJECT_STATUSES.map((st) => <option key={st.id} value={st.id}>{st.label}</option>)}
                   </select>
+                </label>
+                <label className="project-details-item">
+                  <span className="project-details-item__label">Short code</span>
+                  <input
+                    type="text" maxLength={16} required={Boolean(project.short_code)}
+                    value={editForm.short_code}
+                    onChange={(e) => setEditForm((f) => ({ ...f, short_code: e.target.value }))}
+                    className="ui-input form-field__input"
+                  />
+                </label>
+                <label className="project-details-item">
+                  <span className="project-details-item__label">Contract / LO / PO reference</span>
+                  <input
+                    type="text" maxLength={120}
+                    value={editForm.contract_ref}
+                    onChange={(e) => setEditForm((f) => ({ ...f, contract_ref: e.target.value }))}
+                    className="ui-input form-field__input"
+                  />
+                </label>
+                <label className="project-details-item">
+                  <span className="project-details-item__label">Start date</span>
+                  <input
+                    type="date"
+                    value={editForm.start_date}
+                    onChange={(e) => setEditForm((f) => ({ ...f, start_date: e.target.value }))}
+                    className="ui-input form-field__input"
+                  />
+                </label>
+                <label className="project-details-item">
+                  <span className="project-details-item__label">End date</span>
+                  <input
+                    type="date" min={editForm.start_date || undefined}
+                    value={editForm.end_date}
+                    onChange={(e) => setEditForm((f) => ({ ...f, end_date: e.target.value }))}
+                    className="ui-input form-field__input"
+                  />
                 </label>
                 <div className="project-details-item project-details-item--wide">
                   <span className="project-details-item__label">Client</span>
@@ -699,6 +1024,9 @@ function ProjectDetail() {
                   />
                 </div>
               </div>
+              {project.is_extended && editForm.end_date !== day(project.end_date) && (
+                <p className="pmo-table-muted">This corrects the recorded end date. Use EOT to record an approved extension.</p>
+              )}
               <div className="project-details-edit__actions form-actions">
                 <button type="submit" className="btn btn-primary" disabled={busy}>
                   {busy ? 'Saving…' : 'Save changes'}
@@ -740,9 +1068,29 @@ function ProjectDetail() {
                 <dt>Status</dt>
                 <dd>
                   <span className={`dashboard-badge dashboard-badge-${project.status}`}>
-                    {statusLabel(project.status)}
+                    {projectStatusLabel(project.status)}
                   </span>
                 </dd>
+              </div>
+              <div className="project-details-item">
+                <dt>Short code</dt>
+                <dd>{project.short_code || <span className="project-details-item__muted">Not set</span>}</dd>
+              </div>
+              <div className="project-details-item">
+                <dt>Project Manager</dt>
+                <dd>{manager?.name || <span className="project-details-item__muted">Not set</span>}</dd>
+              </div>
+              <div className="project-details-item">
+                <dt>Contract / LO / PO reference</dt>
+                <dd>{project.contract_ref || <span className="project-details-item__muted">Not set</span>}</dd>
+              </div>
+              <div className="project-details-item">
+                <dt>Start date</dt>
+                <dd>{formatProjectDate(project.start_date) || <span className="project-details-item__muted">Not set</span>}</dd>
+              </div>
+              <div className="project-details-item">
+                <dt>End date</dt>
+                <dd>{formatProjectDate(project.end_date) || <span className="project-details-item__muted">Not set</span>}</dd>
               </div>
               <div className="project-details-item project-details-item--wide">
                 <dt>Client</dt>
@@ -756,131 +1104,6 @@ function ProjectDetail() {
               </div>
             </dl>
           )}
-        </div>
-      )}
-
-      {activeTab === 'packages' && (
-        <div className="ui-card section-card">
-          <ProjectWorkPackagesPanel
-            projectId={+id}
-            canManage={canManage}
-            onPackagesChange={setWorkPackages}
-            onFocusPackage={(wpId) => {
-              setPackageFilter(String(wpId));
-              changeTab('tasks');
-            }}
-          />
-        </div>
-      )}
-
-      {activeTab === 'overview' && projectHealth && (
-        <>
-        <div className="pmo-overview-kpis project-workspace-kpis">
-          <div className="pmo-overview-kpi">
-            <span className="pmo-overview-kpi-label">Completion</span>
-            <span className="pmo-overview-kpi-value">{projectHealth.progress}%</span>
-            <div className="pmo-progress-bar project-workspace-progress" aria-hidden>
-              <div
-                className="pmo-progress-fill"
-                style={{ width: `${projectHealth.progress}%`, background: projectHealth.health === 'blocked' ? 'var(--danger)' : projectHealth.health === 'at_risk' ? 'var(--warning)' : 'var(--success)' }}
-              />
-            </div>
-          </div>
-          <div className="pmo-overview-kpi">
-            <span className="pmo-overview-kpi-label">Tasks</span>
-            <span className="pmo-overview-kpi-value">{projectHealth.taskCount}</span>
-          </div>
-          <div className={`pmo-overview-kpi ${projectHealth.overdueTasks ? 'pmo-overview-kpi--warn' : ''}`}>
-            <span className="pmo-overview-kpi-label">Overdue</span>
-            <span className="pmo-overview-kpi-value">{projectHealth.overdueTasks}</span>
-          </div>
-          <div className="pmo-overview-kpi">
-            <span className="pmo-overview-kpi-label">Team</span>
-            <span className="pmo-overview-kpi-value">{project.members?.length ?? 0}</span>
-          </div>
-          <div className="pmo-overview-kpi" title="Earned value from task hours">
-            <span className="pmo-overview-kpi-label">CPI / SPI</span>
-            <span className="pmo-overview-kpi-value">
-              {earnedValue.cpi != null ? earnedValue.cpi : '—'} / {earnedValue.spi != null ? earnedValue.spi : '—'}
-            </span>
-          </div>
-        </div>
-
-        <ProjectOverviewCharts
-          tasks={tasks}
-          workPackages={workPackages}
-          phases={phases}
-          backlogItems={backlogItems}
-          progress={projectHealth.progress}
-          health={projectHealth.health}
-          onDrillDown={handleChartDrillDown}
-        />
-        </>
-      )}
-
-      {activeTab === 'overview' && (
-        <div className="project-overview-grid">
-          {overdueTasks.length > 0 && (
-            <div className="ui-card section-card project-attention-card">
-              <div className="section-card__header section-card__header--compact">
-                <h2 className="section-card__title">Needs attention</h2>
-                <p className="section-card__desc">{overdueTasks.length} overdue task{overdueTasks.length === 1 ? '' : 's'}</p>
-              </div>
-              <ul className="project-attention-list">
-                {overdueTasks.slice(0, 6).map((t) => (
-                  <li key={t.id}>
-                    <button type="button" className="project-attention-item" onClick={() => changeTab('tasks')}>
-                      <span className="project-attention-name">{t.name}</span>
-                      <span className="project-attention-due">Due {formatProjectDate(t.planned_end_date)}</span>
-                      {t.assignee_name && <span className="project-attention-assignee">{t.assignee_name}</span>}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {overdueTasks.length > 6 && (
-                <div className="project-attention-more">
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeTab('tasks')}>
-                    View all tasks
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="ui-card section-card">
-            <div className="section-card__header section-card__header--compact">
-              <h2 className="section-card__title">Timeline preview</h2>
-            </div>
-            <div className="project-overview-timeline">
-              <ProjectMiniTimeline tasks={tasks} projectName={project.name} compact />
-            </div>
-            <div className="project-overview-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeTab('timeline')}>Full timeline</button>
-              <Link to="/gantt" className="btn btn-secondary btn-sm">Portfolio Gantt</Link>
-            </div>
-          </div>
-
-          <div className="ui-card section-card">
-            <div className="section-card__header section-card__header--compact">
-              <h2 className="section-card__title">Team</h2>
-              <p className="section-card__desc">{project.members?.length ?? 0} assigned</p>
-            </div>
-            {!project.members?.length ? (
-              <p className="project-overview-empty">No one assigned yet.</p>
-            ) : (
-              <ul className="project-team-preview">
-                {project.members.slice(0, 5).map((m) => (
-                  <li key={m.id} className="project-team-preview__row">
-                    <span className="project-team-preview__name">{m.name}</span>
-                    <span className="project-team-preview__role">{m.role_in_project || 'Member'}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="project-overview-actions">
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeTab('people')}>Manage team</button>
-            </div>
-          </div>
         </div>
       )}
 
@@ -918,22 +1141,43 @@ function ProjectDetail() {
                 <colgroup>
                   <col className="col-name" />
                   <col className="col-role" />
+                  <col className="col-load" />
+                  <col className="col-load" />
+                  <col className="col-load" />
+                  <col className="col-load" />
                   {canManage && <col className="col-actions" />}
                 </colgroup>
                 <thead>
                   <tr>
                     <th>Name</th>
                     <th>Role</th>
+                    <th>Open tasks</th>
+                    <th>Overdue</th>
+                    <th title="Remaining estimated hours on open tasks">Hours left</th>
+                    <th>Open tickets</th>
                     {canManage && <th className="table-actions-col">Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
-                  {project.members.map((m) => (
+                  {project.members.map((m) => {
+                    const w = workload.get(Number(m.person_id)) || { open: 0, done: 0, overdue: 0, hoursLeft: 0, tickets: 0 };
+                    return (
                     <tr key={m.id}>
                       <td>
                         <Link to="/team" className="pmo-link-strong">{m.name}</Link>
                       </td>
                       <td>{m.role_in_project || '–'}</td>
+                      <td>
+                        {w.open + w.done > 0 ? (
+                          <button type="button" className="project-link-btn" onClick={() => handleChartDrillDown({ tab: 'tasks', assigneeKey: String(m.person_id), assigneeLabel: m.name })}>
+                            {w.open}
+                          </button>
+                        ) : 0}
+                        {w.done > 0 && <span className="pmo-table-muted"> · {w.done} done</span>}
+                      </td>
+                      <td className={w.overdue ? 'project-card__overdue' : ''}>{w.overdue}</td>
+                      <td>{w.hoursLeft > 0 ? formatHours(Math.round(w.hoursLeft * 10) / 10) : '—'}</td>
+                      <td>{w.tickets}</td>
                       {canManage && (
                         <td className="table-actions-col">
                           <div className="pmo-row-actions">
@@ -970,7 +1214,8 @@ function ProjectDetail() {
                         </td>
                       )}
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1099,25 +1344,22 @@ function ProjectDetail() {
             workPackageFilter={packageFilter}
             canManage={canManage}
             openBacklogId={searchParams.get('backlog')}
+            onItemsChange={setBacklogItems}
+            onCloseDeepLink={() => changeTab('backlog')}
+            onLinkedChange={reloadLinkedWork}
             onPromoted={async (task) => {
               try {
-                const [taskList, backlogList] = await Promise.all([
-                  api.projectTasks.list({ project_id: id }).catch(() => []),
+                const [backlogList] = await Promise.all([
                   api.backlogs.list({ project_id: id }).catch(() => []),
+                  reloadLinkedWork(),
                 ]);
-                setTasks(Array.isArray(taskList) ? taskList : []);
                 setBacklogItems(Array.isArray(backlogList) ? backlogList : []);
               } catch (e) {
                 console.warn('reload after promote:', e?.message || e);
               }
               // Clear phase filter so the new task is not hidden.
               if (packageFilter) setPackageFilter('');
-              changeTab('tasks');
-              const label = task?.name || 'Task';
-              const when = task?.planned_start_date && task?.planned_end_date
-                ? `\nPlan: ${task.planned_start_date} → ${task.planned_end_date}`
-                : '';
-              alert(`Task created: ${label}${when}\n\nSwitched to the Tasks tab.`);
+              changeTab('tasks', task?.id ? { task: task.id } : {});
             }}
           />
         </div>
@@ -1129,9 +1371,9 @@ function ProjectDetail() {
             projectId={+id}
             classification={project.classification}
             workPackages={workPackages}
-            workPackageFilter={packageFilter}
             canManage={canManage}
             canFinance={canFinance}
+            onChange={setPhases}
           />
         </div>
       )}
@@ -1149,9 +1391,9 @@ function ProjectDetail() {
         </div>
       )}
 
-      {activeTab === 'raid' && (
-        <div className="ui-card section-card" style={{ padding: '1rem 1.15rem' }}>
-          <ProjectRaidPanel projectId={id} people={projectAssignees} canManage={canManage} />
+      {RAID_ENABLED && activeTab === 'raid' && (
+        <div className="ui-card section-card project-panel-card">
+          <ProjectRaidPanel projectId={id} people={projectAssignees} canManage={canManage} onChange={setRaidItems} />
         </div>
       )}
 
@@ -1166,8 +1408,28 @@ function ProjectDetail() {
           chartFilter={chartFilter}
           onClearChartFilter={() => handleChartDrillDown({ clear: true })}
           canManage={canManage}
-          onReload={load}
+          loading={tasksLoading}
+          backlogItems={backlogItems}
+          onReload={reloadTasks}
         />
+      )}
+
+      {activeTab === 'helpdesk' && (
+        <div className="ui-card section-card project-panel-card">
+          <ProjectHelpdeskPanel issues={issues} loading={issuesLoading} />
+        </div>
+      )}
+
+      {activeTab === 'activities' && (
+        <div className="ui-card section-card project-panel-card">
+          <ProjectCalendarPanel projectId={+id} />
+        </div>
+      )}
+
+      {activeTab === 'documents' && (
+        <div className="ui-card section-card project-panel-card">
+          <ProjectDocumentsPanel project={project} canManage={canManage} onUpdated={mergeProject} />
+        </div>
       )}
 
       </div>

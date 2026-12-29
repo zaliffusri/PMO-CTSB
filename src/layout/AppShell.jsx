@@ -7,6 +7,7 @@ import UserAvatar from '../components/UserAvatar';
 import ThemeToggle from '../components/ThemeToggle';
 import { useBranding } from '../context/BrandingContext';
 import { canViewFinance, isHrCalendarOnly } from '../../lib/permissions.js';
+import { TIMESHEETS_ENABLED } from '../../lib/hoursUtils.js';
 import { pageTitle } from '../navigation/pageTitles.js';
 import PartnerLogos from '../components/PartnerLogos';
 import SystemLogo from '../components/SystemLogo';
@@ -214,6 +215,24 @@ export default function AppShell({ children }) {
                 <span className="nav-link-label">{t('nav.modules')}</span>
               </NavLink>
               <NavLink
+                to="/settings/helpdesk"
+                title={sidebarCompact ? t('nav.helpdeskSla') : undefined}
+                className={({ isActive }) => `nav-link nav-sublink ${isActive ? 'active' : ''}`}
+                onClick={closeNav}
+              >
+                <NavIcon name="settings" />
+                <span className="nav-link-label">{t('nav.helpdeskSla')}</span>
+              </NavLink>
+              <NavLink
+                to="/settings/teams"
+                title={sidebarCompact ? t('nav.teamsNotify') : undefined}
+                className={({ isActive }) => `nav-link nav-sublink ${isActive ? 'active' : ''}`}
+                onClick={closeNav}
+              >
+                <NavIcon name="settings" />
+                <span className="nav-link-label">{t('nav.teamsNotify')}</span>
+              </NavLink>
+              <NavLink
                 to="/settings/email"
                 title={sidebarCompact ? t('nav.email') : undefined}
                 className={({ isActive }) => `nav-link nav-sublink ${isActive ? 'active' : ''}`}
@@ -246,7 +265,9 @@ export default function AppShell({ children }) {
               <NavItem to="/projects" icon="projects" label={t('nav.projects')} onNavigate={closeNav} compact={sidebarCompact} />
               <NavItem to="/helpdesk" icon="helpdesk" label={t('nav.helpdesk')} onNavigate={closeNav} compact={sidebarCompact} />
               <NavItem to="/my-work" icon="mywork" label={t('nav.myWork')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/timesheets" icon="finance" label={t('nav.timesheets')} onNavigate={closeNav} compact={sidebarCompact} />
+              {TIMESHEETS_ENABLED && (
+                <NavItem to="/timesheets" icon="finance" label={t('nav.timesheets')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
               <NavItem to="/clients" icon="clients" label={t('nav.clients')} onNavigate={closeNav} compact={sidebarCompact} />
               <NavItem to="/calendar" icon="calendar" label={t('nav.calendar')} onNavigate={closeNav} compact={sidebarCompact} />
               <NavItem to="/gantt" icon="gantt" label={t('nav.gantt')} onNavigate={closeNav} compact={sidebarCompact} />

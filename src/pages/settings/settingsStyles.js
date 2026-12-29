@@ -32,5 +32,7 @@ export function mapApiToForm(s) {
     teams_calendar_sync: s.teams_calendar_sync !== false,
     teams_calendar_ready: Boolean(s.teams_calendar_ready),
     teams_calendar_reason: s.teams_calendar_reason || null,
+    helpdesk_sla: s.helpdesk_sla || null,
+    teams_notify: s.teams_notify || { enabled: false, url_set: false, backup_set: false },
   };
 }

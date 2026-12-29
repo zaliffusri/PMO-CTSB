@@ -228,7 +228,7 @@ export default function Dashboard() {
         <div className="dashboard-section-toolbar">
           <span className="dashboard-toolbar-label">{t('common.health')}</span>
           <div className="pmo-filter-row">
-            {['all', 'on_track', 'at_risk', 'blocked'].map((h) => (
+            {['all', 'on_track', 'at_risk', 'blocked', 'no_plan'].map((h) => (
               <button
                 key={h}
                 type="button"

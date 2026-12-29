@@ -23,6 +23,7 @@ import { attachmentsRouter } from './attachments.js';
 import { timeSessionsRouter } from './timeSessions.js';
 import { pmoExtrasRouter } from './pmoExtras.js';
 import { dashboardRouter } from './dashboard.js';
+import { helpdeskPublicRouter } from './helpdeskPublic.js';
 import { requireAuth } from '../middleware/requireAuth.js';
 import { publicAppShellPayload } from '../lib/publicAppShell.js';
 
@@ -40,6 +41,8 @@ export function registerApiRoutes(app, { jsonLimitAttachments = '4mb' } = {}) {
     res.set('Cache-Control', 'public, max-age=300, stale-while-revalidate=600');
     res.json(shell.branding);
   });
+
+  app.use('/api/helpdesk-public', helpdeskPublicRouter);
 
   app.use('/api', requireAuth);
 

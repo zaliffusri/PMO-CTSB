@@ -8,8 +8,15 @@ import {
   ISSUE_INTAKE_CHANNEL_SET,
 } from '../../lib/issueConstants.js';
 import { cleanExternalTicketRef, normalizeBacklogRef } from '../../lib/issueBacklogLink.js';
+import { applyIssueClockPatch, stampIssueSla } from '../../lib/issueSla.js';
+import {
+  helpTopicLabel,
+  mapHelpTopicToIncident,
+  osticketStatusLabel,
+  parseBillable,
+} from '../../lib/osticketMap.js';
 import { nextId } from '../runtime/helpers.js';
-import { isDbMode, dbSelect, dbInsert, dbUpdate, requireSupabase } from '../runtime/query.js';
+import { isDbMode, dbSelect, dbInsert, dbUpdate, dbUpdateWhere, requireSupabase } from '../runtime/query.js';
 
 const ISSUE_PAGE_SIZE = 1000;
 
@@ -38,8 +45,14 @@ export function createIssuesRepository(ctx, getStore) {
         .order('id')
         .range(from, from + ISSUE_PAGE_SIZE - 1);
       if (error) {
-        if (columns !== '*' && /column|schema cache|PGRST204/i.test(String(error.message || error))) {
+        const msg = String(error.message || error);
+        if (columns !== '*' && /column|schema cache|PGRST204/i.test(msg)) {
           return listIssues({ ...filters, columns: '*' });
+        }
+        const retries = Number(filters._schemaRetry || 0);
+        if (retries < 3 && /schema cache|Could not find the table|PGRST205/i.test(msg)) {
+          await new Promise((resolve) => setTimeout(resolve, 250 * (retries + 1)));
+          return listIssues({ ...filters, _schemaRetry: retries + 1 });
         }
         throw error;
       }
@@ -50,14 +63,14 @@ export function createIssuesRepository(ctx, getStore) {
     return all;
   }
 
-  async function listIssuesByIds(ids = []) {
+  async function listIssuesByIds(ids = [], { columns = 'id,ticket_no,external_ticket_ref' } = {}) {
     const want = [...new Set((ids || []).map(Number).filter((id) => Number.isFinite(id) && id > 0))];
     if (!want.length) return [];
     if (!isDbMode()) {
       return (getData().issues || []).filter((i) => want.includes(Number(i.id)));
     }
     return dbSelect('issues_app', {
-      columns: 'id,ticket_no,external_ticket_ref',
+      columns,
       inFilters: { id: want },
       order: 'id',
     });
@@ -71,6 +84,15 @@ export function createIssuesRepository(ctx, getStore) {
 
     listIssues,
     listIssuesByIds,
+
+    async findIssueById(id) {
+      const issueId = Number(id);
+      if (!Number.isFinite(issueId)) return null;
+      if (!isDbMode()) {
+        return (getData().issues || []).find((row) => Number(row.id) === issueId) || null;
+      }
+      return dbSelect('issues_app', { filters: { id: issueId }, maybeSingle: true });
+    },
 
     async nextIssueTicketNo(moduleCode = 'XXX') {
       if (!isDbMode()) {
@@ -144,12 +166,14 @@ export function createIssuesRepository(ctx, getStore) {
     async addIssue(row) {
       const store = getStore();
       const now = new Date().toISOString();
-      const modules = (await store.getSettings().catch(() => null))?.epbt_modules;
+      const settings = await store.getSettings().catch(() => null);
+      const modules = settings?.epbt_modules;
       const moduleCode = normalizeModuleCode(row.module_code || row.epbt_module, modules);
       const epbtModule = row.epbt_module != null ? String(row.epbt_module).trim() : moduleLabelForCode(moduleCode, modules);
+      const helpMapped = row.help_topic ? mapHelpTopicToIncident(row.help_topic) : null;
       const incidentType = row.incident_type && ISSUE_INCIDENT_TYPE_SET.has(row.incident_type)
         ? row.incident_type
-        : (parseIncidentType(row.incident_type) || 'issue');
+        : (helpMapped?.incident_type || parseIncidentType(row.incident_type) || 'issue');
       const intakeChannel = row.intake_channel && ISSUE_INTAKE_CHANNEL_SET.has(row.intake_channel)
         ? row.intake_channel
         : parseIntakeChannel(row.intake_channel);
@@ -160,12 +184,19 @@ export function createIssuesRepository(ctx, getStore) {
         description: row.description != null ? String(row.description) : null,
         status: row.status || 'open',
         priority: row.priority || 'medium',
-        category: row.category || categoryForIncidentType(incidentType),
+        category: row.category || helpMapped?.category || categoryForIncidentType(incidentType),
+        category_details: row.category_details && typeof row.category_details === 'object' ? row.category_details : {},
         incident_type: incidentType,
         module_code: moduleCode,
         epbt_module: epbtModule || null,
         intake_channel: intakeChannel,
         client_pic: row.client_pic != null ? String(row.client_pic).trim() || null : null,
+        client_contact: row.client_contact != null ? String(row.client_contact).trim() || null : null,
+        help_topic: helpMapped?.help_topic || (row.help_topic != null ? helpTopicLabel(row.help_topic) || String(row.help_topic).trim() || null : null),
+        osticket_status: row.osticket_status != null ? osticketStatusLabel(row.osticket_status) || String(row.osticket_status).trim() || null : null,
+        osticket_department: row.osticket_department != null ? String(row.osticket_department).trim() || null : null,
+        billable: parseBillable(row.billable),
+        source_system: row.source_system != null ? String(row.source_system).trim() || null : null,
         action_taken: row.action_taken != null ? String(row.action_taken) : null,
         l1_assignee_label: row.l1_assignee_label != null ? String(row.l1_assignee_label).trim() || null : null,
         l2_assignee_label: row.l2_assignee_label != null ? String(row.l2_assignee_label).trim() || null : null,
@@ -185,11 +216,21 @@ export function createIssuesRepository(ctx, getStore) {
         created_at: row.created_at || now,
         updated_at: row.updated_at || now,
         resolved_at: row.resolved_at || null,
+        closed_at: row.closed_at || ((row.status || 'open') === 'closed' ? (row.resolved_at || row.updated_at || now) : null),
+        submitted_at: row.submitted_at || row.created_at || now,
+        severity: row.severity || row.priority || 'medium',
+        client_severity: row.client_severity || row.severity || row.priority || 'medium',
+        client_priority: row.client_priority || row.priority || 'medium',
         sla_hours: row.sla_hours != null && row.sla_hours !== '' ? Number(row.sla_hours) : null,
         sla_due_at: row.sla_due_at || null,
+        sla_clock: row.sla_clock || null,
+        assignment_log: Array.isArray(row.assignment_log) ? row.assignment_log : [],
+        classification_log: Array.isArray(row.classification_log) ? row.classification_log : [],
         csat_score: row.csat_score != null && row.csat_score !== '' ? Number(row.csat_score) : null,
         csat_comment: row.csat_comment || null,
+        activity_log: Array.isArray(row.activity_log) ? row.activity_log : [],
       };
+      Object.assign(issue, stampIssueSla(issue, settings));
 
       if (!isDbMode()) {
         const data = getData();
@@ -203,6 +244,30 @@ export function createIssuesRepository(ctx, getStore) {
       return saved.id;
     },
 
+    async findIssueByCsatToken(token) {
+      if (!token) return null;
+      if (!isDbMode()) {
+        return (getData().issues || []).find((row) => row.csat_token === token) || null;
+      }
+      return dbSelect('issues_app', { filters: { csat_token: token }, maybeSingle: true });
+    },
+
+    /** Write bookkeeping fields without touching updated_at or the assignment clock. */
+    async patchIssueMeta(id, patch, expect = {}) {
+      if (!isDbMode()) {
+        const row = (getData().issues || []).find((x) => Number(x.id) === Number(id));
+        if (!row) return false;
+        for (const [key, value] of Object.entries(expect)) {
+          if ((row[key] ?? null) !== (value ?? null)) return false;
+        }
+        Object.assign(row, patch);
+        save();
+        return true;
+      }
+      const rows = await dbUpdateWhere('issues_app', { id: Number(id), ...expect }, patch, { returning: true });
+      return rows.length > 0;
+    },
+
     async updateIssue(id, patch) {
       if (!isDbMode()) {
         const data = getData();
@@ -210,11 +275,12 @@ export function createIssuesRepository(ctx, getStore) {
         const i = data.issues.findIndex((x) => x.id === +id);
         if (i === -1) return false;
         const cur = data.issues[i];
-        const next = { ...cur, ...patch, updated_at: new Date().toISOString() };
+        const stamped = applyIssueClockPatch(cur, patch);
+        const next = { ...stamped, updated_at: new Date().toISOString() };
         if (patch.status === 'resolved' || patch.status === 'closed') {
           if (!cur.resolved_at) next.resolved_at = new Date().toISOString();
         }
-        if (patch.status === 'open' || patch.status === 'in_progress') {
+        if (patch.status === 'open' || patch.status === 'in_progress' || patch.status === 'waiting_agency') {
           next.resolved_at = null;
         }
         data.issues[i] = next;
@@ -224,11 +290,20 @@ export function createIssuesRepository(ctx, getStore) {
 
       const cur = await dbSelect('issues_app', { filters: { id: +id }, maybeSingle: true });
       if (!cur) return false;
-      const next = { ...patch, updated_at: new Date().toISOString() };
+      const stamped = applyIssueClockPatch(cur, patch);
+      const next = {
+        ...patch,
+        assignment_log: stamped.assignment_log,
+        sla_pause_log: stamped.sla_pause_log,
+        closed_at: stamped.closed_at ?? null,
+        submitted_at: stamped.submitted_at || cur.submitted_at || cur.created_at,
+        severity: stamped.severity || cur.severity || cur.priority || 'medium',
+        updated_at: new Date().toISOString(),
+      };
       if (patch.status === 'resolved' || patch.status === 'closed') {
         if (!cur.resolved_at) next.resolved_at = new Date().toISOString();
       }
-      if (patch.status === 'open' || patch.status === 'in_progress') {
+      if (patch.status === 'open' || patch.status === 'in_progress' || patch.status === 'waiting_agency') {
         next.resolved_at = null;
       }
       const saved = await dbUpdate('issues_app', +id, next);

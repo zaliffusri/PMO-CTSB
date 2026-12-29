@@ -1,4 +1,5 @@
 import { nextId } from '../runtime/helpers.js';
+import { todayIso } from '../../lib/pmoMetrics.js';
 import {
   isDbMode,
   dbSelect,
@@ -105,7 +106,7 @@ export function createDeliveryRepository(ctx, getStore) {
         if (i === -1) return false;
         const next = { ...data.project_phases[i], ...patch, updated_at };
         if (patch.status === 'completed' && !data.project_phases[i].completed_date && !patch.completed_date) {
-          next.completed_date = new Date().toISOString().slice(0, 10);
+          next.completed_date = todayIso();
         }
         data.project_phases[i] = next;
         save();
@@ -118,11 +119,28 @@ export function createDeliveryRepository(ctx, getStore) {
           maybeSingle: true,
         });
         if (existing && !existing.completed_date) {
-          nextPatch.completed_date = new Date().toISOString().slice(0, 10);
+          nextPatch.completed_date = todayIso();
         }
       }
       const saved = await dbUpdate('project_phases_app', +id, nextPatch);
       return Boolean(saved);
+    },
+
+    async deleteProjectPhase(id) {
+      const pid = Number(id);
+      if (!isDbMode()) {
+        const data = getData();
+        data.project_phases = (data.project_phases || []).filter((p) => Number(p.id) !== pid);
+        if (data.backlogs) {
+          data.backlogs = data.backlogs.map((b) => (Number(b.phase_id) === pid ? { ...b, phase_id: null } : b));
+        }
+        save();
+        return true;
+      }
+      await dbUpdateWhere('backlogs_app', { phase_id: pid }, { phase_id: null })
+        .catch((e) => console.warn('deleteProjectPhase backlog unlink:', e?.message || e));
+      await dbDelete('project_phases_app', pid);
+      return true;
     },
 
     async initProjectPhasesFromTemplate(projectId, template, workPackageId = null) {

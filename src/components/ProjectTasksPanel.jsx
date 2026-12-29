@@ -1,19 +1,22 @@
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { useAuth } from '../AuthContext';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import UiEmptyState from './UiEmptyState';
 import KpiStrip from './KpiStrip';
 import DataListShell from './DataListShell';
-import EntityAttachments from './EntityAttachments';
 import HoursField from './HoursField';
-import { formatProjectDate } from '../../lib/pmoMetrics.js';
+import { formatProjectDate, todayIso, daysUntilDate, isTaskOverdue, isTaskStalled, weightedProgress } from '../../lib/pmoMetrics.js';
+import { canContributeToProject, canUpdateTask } from '../../lib/projectAccess.js';
+import { backlogStatusLabel } from '../../lib/backlogConstants.js';
+import { orderTaskTree } from '../../lib/taskTree.js';
 import { sumHours, formatHours } from '../../lib/hoursUtils.js';
 import { PHASE_UI } from '../../lib/projectConstants.js';
 import { canCreateProject, personIdForUser } from '../../lib/permissions.js';
 import { formatElapsedMinutes, liveElapsedMinutes } from '../utils/timeSessionUi.js';
-import TaskCommentsModal from './TaskCommentsModal';
+import TaskDetailModal from './TaskDetailModal';
+import { BacklogTicketSla } from './BacklogTaskLink';
 
 const SORT_OPTIONS = [
   { id: 'group', label: 'Group order' },
@@ -48,11 +51,12 @@ function createAddDraft(overrides = {}, packageFilter = '') {
 
 function taskDueMeta(t) {
   if (!t.planned_end_date || t.task_kind === 'group') return null;
-  const today = new Date().toISOString().slice(0, 10);
   const status = String(t.status || 'new').toLowerCase();
   if (status === 'done') return { tone: 'ok', label: 'Completed' };
-  if (t.planned_end_date < today) return { tone: 'danger', label: 'Overdue' };
-  const days = Math.round((new Date(t.planned_end_date) - new Date(today)) / 86400000);
+  const days = daysUntilDate(t.planned_end_date);
+  if (days == null) return null;
+  if (days < 0) return { tone: 'danger', label: 'Overdue' };
+  if (days === 0) return { tone: 'warning', label: 'Due today' };
   if (days <= 7) return { tone: 'warning', label: `${days}d left` };
   return { tone: 'ok', label: formatProjectDate(t.planned_end_date) };
 }
@@ -62,26 +66,30 @@ function TaskStatusBadge({ status }) {
   return <span className={`project-task-status project-task-status--${s}`}>{s}</span>;
 }
 
-function TaskProgressBar({ value, onChange, disabled }) {
+function TaskProgressBar({ value }) {
   const v = Math.min(100, Math.max(0, Number(value) || 0));
   return (
-    <div className="project-task-progress">
+    <div className="project-task-progress project-task-progress--readonly">
       <div className="pmo-progress-bar project-task-progress__track" aria-hidden>
         <div className="pmo-progress-fill" style={{ width: `${v}%` }} />
       </div>
-      <input
-        type="range"
-        min={0}
-        max={100}
-        value={v}
-        disabled={disabled}
-        className="project-task-progress__slider"
-        aria-label="Progress percent"
-        onChange={(e) => onChange?.(+e.target.value)}
-      />
       <span className="project-task-progress__value">{v}%</span>
     </div>
   );
+}
+
+function openProps(onOpen) {
+  return {
+    tabIndex: 0,
+    onClick: onOpen,
+    onKeyDown: (e) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onOpen();
+      }
+    },
+  };
 }
 
 export default function ProjectTasksPanel({
@@ -95,8 +103,11 @@ export default function ProjectTasksPanel({
   chartFilter,
   onClearChartFilter,
   canManage = true,
+  loading = false,
+  backlogItems = [],
   onReload,
 }) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [taskSearch, setTaskSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('');
@@ -106,8 +117,8 @@ export default function ProjectTasksPanel({
   const [addOpen, setAddOpen] = useState(false);
   const [addDraft, setAddDraft] = useState(() => createAddDraft());
   const [quickName, setQuickName] = useState('');
-  const [attachTask, setAttachTask] = useState(null);
-  const [commentTask, setCommentTask] = useState(null);
+  const [openTaskId, setOpenTaskId] = useState(null);
+  const [notice, setNotice] = useState('');
   const [activeTimer, setActiveTimer] = useState(null);
   const [timerTick, setTimerTick] = useState(0);
   const nameInputRef = useRef(null);
@@ -115,6 +126,27 @@ export default function ProjectTasksPanel({
   const { user } = useAuth();
   const myPersonId = personIdForUser(user, rosterPeople?.length ? rosterPeople : allPeople);
   const isPmo = canCreateProject(user);
+  const canContribute = canContributeToProject(user);
+
+  const backlogByTask = useMemo(
+    () => new Map(backlogItems.filter((b) => b.task_id != null).map((b) => [Number(b.task_id), b])),
+    [backlogItems],
+  );
+
+  const linkedTask = searchParams.get('task');
+  useEffect(() => {
+    if (!linkedTask || loading) return;
+    const found = tasks.find((t) => String(t.id) === linkedTask);
+    if (found) {
+      setOpenTaskId(found.id);
+      setNotice('');
+    } else {
+      setNotice('That task is no longer available on this project.');
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('task');
+    setSearchParams(next, { replace: true });
+  }, [linkedTask, loading, tasks, searchParams, setSearchParams]);
 
   const refreshActiveTimer = useCallback(() => {
     api.timeSessions.active()
@@ -142,7 +174,7 @@ export default function ProjectTasksPanel({
       const applyStart = async (forceSwitch) => {
         const res = await api.timeSessions.start({ task_id: task.id, switch: forceSwitch });
         setActiveTimer(res?.session || null);
-        if (onReload && (res?.previous_task || res?.hours_added_to_previous != null)) onReload();
+        if (onReload && (res?.previous_task || res?.hours_added_to_previous != null)) onReload({ timed: true });
       };
       try {
         await applyStart(false);
@@ -171,8 +203,7 @@ export default function ProjectTasksPanel({
       try {
         const res = await api.timeSessions.stop({ task_id: task?.id });
         setActiveTimer(null);
-        if (res?.task && onReload) onReload();
-        else if (onReload) onReload();
+        if (onReload) onReload({ timed: Boolean(res) });
       } catch (err) {
         alert(err.message || 'Could not stop timer');
       }
@@ -192,24 +223,20 @@ export default function ProjectTasksPanel({
   const taskGroups = useMemo(() => tasks.filter((t) => t.task_kind === 'group'), [tasks]);
   const leafTasks = useMemo(() => {
     let list = tasks.filter((t) => t.task_kind !== 'group');
-    if (packageFilter) list = list.filter((t) => t.work_package_id === +packageFilter);
+    if (packageFilter) list = list.filter((t) => Number(t.work_package_id) === +packageFilter);
     return list;
   }, [tasks, packageFilter]);
 
   const stats = useMemo(() => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayIso();
     return {
       total: leafTasks.length,
       groups: taskGroups.length,
       new: leafTasks.filter((t) => (t.status || 'new') === 'new').length,
       ongoing: leafTasks.filter((t) => t.status === 'ongoing').length,
       done: leafTasks.filter((t) => t.status === 'done').length,
-      overdue: leafTasks.filter(
-        (t) => t.planned_end_date && t.planned_end_date < today && (t.status || 'new') !== 'done',
-      ).length,
-      avgProgress: leafTasks.length
-        ? Math.round(leafTasks.reduce((s, t) => s + (Number(t.progress_percent) || 0), 0) / leafTasks.length)
-        : 0,
+      overdue: leafTasks.filter((t) => isTaskOverdue(t, today)).length,
+      avgProgress: weightedProgress(leafTasks),
       estHours: Math.round(sumHours(leafTasks, 'estimated_hours') * 10) / 10,
       actHours: Math.round(sumHours(leafTasks, 'actual_hours') * 10) / 10,
     };
@@ -218,9 +245,11 @@ export default function ProjectTasksPanel({
   const visibleTasks = useMemo(() => {
     let list = tasks;
     if (packageFilter) {
-      list = list.filter(
-        (t) => t.task_kind === 'group' || t.work_package_id === +packageFilter || t.work_package_id == null,
-      );
+      const inPackage = list.filter((t) => t.task_kind !== 'group' && Number(t.work_package_id) === +packageFilter);
+      const parents = new Set(inPackage.map((t) => Number(t.parent_id)).filter(Boolean));
+      list = list.filter((t) => (t.task_kind === 'group'
+        ? parents.has(Number(t.id)) || Number(t.work_package_id) === +packageFilter
+        : Number(t.work_package_id) === +packageFilter));
     }
     if (chartFilter?.taskStatus) {
       const status = chartFilter.taskStatus;
@@ -252,12 +281,12 @@ export default function ProjectTasksPanel({
       });
     }
     if (chartFilter?.healthKey) {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = todayIso();
       const matchesHealth = (t) => {
         const st = String(t.status || 'new').toLowerCase();
         if (st === 'done') return chartFilter.healthKey === 'on_track';
-        const overdue = t.planned_end_date && t.planned_end_date < today;
-        const stalled = st === 'ongoing' && (Number(t.progress_percent) || 0) < 25 && overdue;
+        const overdue = isTaskOverdue(t, today);
+        const stalled = isTaskStalled(t, today);
         if (chartFilter.healthKey === 'blocked') return stalled;
         if (chartFilter.healthKey === 'at_risk') return overdue && !stalled;
         return !overdue && !stalled;
@@ -275,8 +304,11 @@ export default function ProjectTasksPanel({
     if (q) {
       const matchIds = new Set();
       list.forEach((t) => {
+        const source = backlogByTask.get(Number(t.id));
         const hit =
           String(t.name || '').toLowerCase().includes(q)
+          || String(source?.ref_no || '').toLowerCase().includes(q)
+          || String(source?.issue_ticket_no || '').toLowerCase().includes(q)
           || String(t.assignee_name || '').toLowerCase().includes(q)
           || String(t.parent_name || '').toLowerCase().includes(q);
         if (hit) {
@@ -288,15 +320,14 @@ export default function ProjectTasksPanel({
     }
 
     if (statusFilter !== 'all') {
+      const today = todayIso();
+      const matches = (t) => (statusFilter === 'overdue'
+        ? isTaskOverdue(t, today)
+        : String(t.status || 'new') === statusFilter);
       const matchingIds = new Set(
-        list
-          .filter((t) => t.task_kind !== 'group' && String(t.status || 'new') === statusFilter)
-          .map((t) => t.parent_id || t.id),
+        list.filter((t) => t.task_kind !== 'group' && matches(t)).map((t) => t.parent_id || t.id),
       );
-      list = list.filter((t) => {
-        if (t.task_kind === 'group') return matchingIds.has(t.id);
-        return String(t.status || 'new') === statusFilter;
-      });
+      list = list.filter((t) => (t.task_kind === 'group' ? matchingIds.has(t.id) : matches(t)));
     }
 
     if (assigneeFilter) {
@@ -317,6 +348,7 @@ export default function ProjectTasksPanel({
       return true;
     });
 
+    if (sortBy === 'group') return orderTaskTree(list);
     const sorted = [...list];
     sorted.sort((a, b) => {
       if (sortBy === 'name') return String(a.name).localeCompare(String(b.name));
@@ -325,18 +357,12 @@ export default function ProjectTasksPanel({
         const sb = STATUS_ORDER[String(b.status || 'new')] ?? 9;
         return sa - sb || String(a.name).localeCompare(String(b.name));
       }
-      if (sortBy === 'due') {
-        const da = a.planned_end_date || '9999';
-        const db = b.planned_end_date || '9999';
-        return da.localeCompare(db);
-      }
-      if (a.task_kind === 'group' && b.task_kind !== 'group') return -1;
-      if (a.task_kind !== 'group' && b.task_kind === 'group') return 1;
-      if (a.parent_id !== b.parent_id) return (a.parent_id || 0) - (b.parent_id || 0);
-      return (a.id ?? 0) - (b.id ?? 0);
+      const da = a.planned_end_date || '9999';
+      const db = b.planned_end_date || '9999';
+      return String(da).localeCompare(String(db));
     });
     return sorted;
-  }, [tasks, packageFilter, chartFilter, taskSearch, statusFilter, assigneeFilter, sortBy, collapsedGroups]);
+  }, [tasks, packageFilter, chartFilter, taskSearch, statusFilter, assigneeFilter, sortBy, collapsedGroups, backlogByTask]);
 
   const openAddModal = useCallback((preset = {}) => {
     setAddDraft(createAddDraft(preset, packageFilter));
@@ -352,13 +378,10 @@ export default function ProjectTasksPanel({
     if (addOpen) nameInputRef.current?.focus();
   }, [addOpen, addDraft.kind]);
 
-  const patchTask = async (taskId, partial) => {
-    try {
-      await api.projectTasks.update(taskId, partial);
-      onReload?.();
-    } catch (err) {
-      alert(err.message);
-    }
+  const handleSaved = async (saved) => {
+    await onReload?.(saved);
+    const b = saved?.synced_backlog;
+    return b?.status_changed ? `Saved. Backlog ${b.ref_no || 'item'} is now ${backlogStatusLabel(b.status)}.` : 'Saved.';
   };
 
   const deleteTask = async (taskId, taskKind) => {
@@ -367,30 +390,25 @@ export default function ProjectTasksPanel({
       onReload?.();
       return;
     }
-    const msg = taskKind === 'group'
+    const linkedIds = new Set([Number(taskId), ...tasks.filter((t) => Number(t.parent_id) === Number(taskId)).map((t) => Number(t.id))]);
+    const hasBacklog = backlogItems.some((b) => b.task_id != null && linkedIds.has(Number(b.task_id)));
+    const msg = (taskKind === 'group'
       ? 'Delete this task group and all of its subtasks?'
-      : 'Delete this task?';
+      : 'Delete this task?') + (hasBacklog ? '\n\nThe linked backlog item will stay in the backlog.' : '');
     if (!confirm(msg)) return;
     await run(async () => {
       try {
         await api.projectTasks.delete(taskId);
-        onReload?.();
+        setOpenTaskId(null);
+        onReload?.(hasBacklog ? { deleted: true } : undefined);
       } catch (err) {
         alert(err.message);
       }
     });
   };
 
-  const markDone = (t) => {
-    patchTask(t.id, {
-      status: 'done',
-      progress_percent: 100,
-      actual_end_date: t.actual_end_date || new Date().toISOString().slice(0, 10),
-    });
-  };
-
   const createTaskPayload = (draft) => {
-    const pkgId = draft.work_package_id || packageFilter || undefined;
+    const pkgId = draft.work_package_id || undefined;
     const name = draft.name.trim();
     if (draft.kind === 'group') {
       return {
@@ -482,12 +500,30 @@ export default function ProjectTasksPanel({
   };
 
   const groupChildStats = (groupId) => {
-    const kids = tasks.filter((t) => t.parent_id === groupId);
+    const kids = leafTasks.filter((t) => Number(t.parent_id) === Number(groupId));
     const done = kids.filter((t) => t.status === 'done').length;
-    const progress = kids.length
-      ? Math.round(kids.reduce((s, t) => s + (Number(t.progress_percent) || 0), 0) / kids.length)
-      : 0;
+    const progress = weightedProgress(kids);
     return { count: kids.length, done, progress };
+  };
+
+  const timerRunning = (t) => Number(activeTimer?.task_id) === Number(t.id);
+  const timerLabel = () => formatElapsedMinutes(liveElapsedMinutes(activeTimer.started_at) || activeTimer.elapsed_minutes);
+
+  const renderTimer = (t) => {
+    if (!canTimeTask(t)) return null;
+    if (timerRunning(t)) {
+      return (
+        <button type="button" className="btn btn-secondary btn-sm project-task-timer project-task-timer--running" onClick={() => stopTimerOnTask(t)} disabled={busy}>
+          Stop timer · {timerLabel()}
+          <span className="sr-only">{timerTick}</span>
+        </button>
+      );
+    }
+    return (
+      <button type="button" className="btn btn-secondary btn-sm project-task-timer" onClick={() => startTimerOnTask(t)} disabled={busy || t.status === 'done'}>
+        Start timer
+      </button>
+    );
   };
 
   const renderTaskRow = (t) => {
@@ -500,12 +536,19 @@ export default function ProjectTasksPanel({
     return (
       <tr
         key={t.id}
-        className={`project-task-row ${isGroup ? 'project-task-row--group' : ''} ${isChild ? 'project-task-row--child' : ''} ${due?.tone === 'danger' ? 'project-task-row--overdue' : ''}`}
+        className={`project-task-row pmo-click-row ${isGroup ? 'project-task-row--group' : ''} ${isChild ? 'project-task-row--child' : ''} ${due?.tone === 'danger' ? 'project-task-row--overdue' : ''}`}
+        {...openProps(() => setOpenTaskId(t.id))}
       >
         <td className="project-task-row__name pmo-data-list__primary">
           <div className="project-task-row__name-inner">
           {isGroup && (
-            <button type="button" className="project-task-group-toggle" onClick={() => toggleGroup(t.id)} aria-expanded={!collapsed}>
+            <button
+              type="button"
+              className="project-task-group-toggle"
+              onClick={(e) => { e.stopPropagation(); toggleGroup(t.id); }}
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? `Expand ${t.name}` : `Collapse ${t.name}`}
+            >
               <span className="project-task-group-toggle__icon">{collapsed ? '▸' : '▾'}</span>
             </button>
           )}
@@ -514,84 +557,32 @@ export default function ProjectTasksPanel({
               <>
                 <span className="project-task-name project-task-name--group">{t.name}</span>
                 <span className="project-task-group-meta">
-                  {gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done · {gStats?.progress ?? 0}%
+                  {gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done
                 </span>
               </>
-            ) : isChild ? (
-              <>
-                <span className="project-task-parent-label">{t.parent_name || 'Group'}</span>
-                <span className="project-task-name">{t.name}</span>
-              </>
             ) : (
-              <span className="project-task-name">{t.name}</span>
+              <>
+                {isChild && sortBy !== 'group' && <span className="project-task-parent-label">{t.parent_name || 'Group'}</span>}
+                <span className="project-task-name">{t.name}</span>
+                {t.predecessor_name && <span className="project-task-muted">After: {t.predecessor_name}</span>}
+                <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />
+                {timerRunning(t) && <span className="project-task-running">Timer running · {timerLabel()}</span>}
+              </>
             )}
-            {!isGroup && (canManage ? (
-              <select
-                className="pmo-cell-select project-task-inline-select"
-                value={t.predecessor_id != null ? String(t.predecessor_id) : ''}
-                onChange={(e) => patchTask(t.id, { predecessor_id: e.target.value === '' ? null : +e.target.value })}
-                aria-label={`Predecessor for ${t.name}`}
-              >
-                <option value="">No predecessor</option>
-                {tasks.filter((p) => p.task_kind !== 'group' && Number(p.id) !== Number(t.id)).map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            ) : t.predecessor_name ? (
-              <span className="project-task-muted">After: {t.predecessor_name}</span>
-            ) : null)}
           </div>
           </div>
         </td>
         {workPackages.length > 0 && (
           <td className="hide-mobile">
-            {isGroup ? (
-              <span className="project-task-muted">—</span>
-            ) : (
-              <select
-              className="pmo-cell-select project-task-inline-select"
-              value={t.work_package_id != null ? String(t.work_package_id) : ''}
-                onChange={(e) => patchTask(t.id, { work_package_id: e.target.value === '' ? null : +e.target.value })}
-              >
-                <option value="">—</option>
-                {workPackages.map((wp) => (
-                  <option key={wp.id} value={wp.id}>{wp.name}</option>
-                ))}
-              </select>
-            )}
+            {isGroup || !t.work_package_name ? <span className="project-task-muted">—</span> : t.work_package_name}
           </td>
         )}
         <td>
-          {isGroup ? (
-            <span className="project-task-muted">—</span>
-          ) : (
-            <select
-              className="pmo-cell-select project-task-inline-select"
-              value={t.assignee_id != null ? String(t.assignee_id) : ''}
-              onChange={(e) => patchTask(t.id, { assignee_id: e.target.value === '' ? null : +e.target.value })}
-              aria-label={`Assignee for ${t.name}`}
-            >
-              <option value="">Unassigned</option>
-              {assigneePeopleFor(t.assignee_id, t.assignee_name).map((p) => (
-                <option key={p.id} value={p.id}>{p.name}</option>
-              ))}
-            </select>
-          )}
+          {isGroup ? <span className="project-task-muted">—</span>
+            : t.assignee_name || <span className="project-task-muted">Unassigned</span>}
         </td>
         <td>
-          {isGroup ? (
-            <span className="project-task-muted">—</span>
-          ) : (
-            <select
-              className={`pmo-cell-select project-task-inline-select project-task-inline-select--status pmo-cell-select--status-${String(t.status || 'new').toLowerCase()}`}
-              value={t.status || 'new'}
-              onChange={(e) => patchTask(t.id, { status: e.target.value })}
-            >
-              <option value="new">New</option>
-              <option value="ongoing">Ongoing</option>
-              <option value="done">Done</option>
-            </select>
-          )}
+          {isGroup ? <span className="project-task-muted">Group</span> : <TaskStatusBadge status={t.status} />}
         </td>
         <td className="project-task-dates hide-mobile">
           <div className="project-task-dates__range">
@@ -599,7 +590,7 @@ export default function ProjectTasksPanel({
             <span className="project-task-dates__sep">→</span>
             <span>{formatProjectDate(t.planned_end_date) || '—'}</span>
           </div>
-          {due && <span className={`project-task-due project-task-due--${due.tone}`}>{due.label}</span>}
+          {due && due.tone !== 'ok' && <span className={`project-task-due project-task-due--${due.tone}`}>{due.label}</span>}
         </td>
         <td className="project-task-dates project-task-dates--muted hide-lg">
           {isGroup ? (
@@ -613,82 +604,10 @@ export default function ProjectTasksPanel({
           )}
         </td>
         <td className="project-task-hours">
-          {isGroup ? (
-            <HoursField estimated={t.estimated_hours} actual={t.actual_hours} readOnly compact />
-          ) : (
-            <HoursField
-              estimated={t.estimated_hours}
-              actual={t.actual_hours}
-              compact
-              disabled={!canManage}
-              onEstimatedChange={(v) => patchTask(t.id, { estimated_hours: v })}
-              onActualChange={(v) => patchTask(t.id, { actual_hours: v })}
-            />
-          )}
+          <HoursField estimated={t.estimated_hours} actual={t.actual_hours} readOnly compact />
         </td>
         <td>
-          {isGroup ? (
-            <div className="project-task-progress project-task-progress--readonly">
-              <div className="pmo-progress-bar project-task-progress__track">
-                <div className="pmo-progress-fill" style={{ width: `${gStats?.progress ?? 0}%` }} />
-              </div>
-              <span className="project-task-progress__value">{gStats?.progress ?? 0}%</span>
-            </div>
-          ) : (
-            <TaskProgressBar
-              value={t.progress_percent}
-              onChange={(v) => patchTask(t.id, { progress_percent: v })}
-            />
-          )}
-        </td>
-        <td className="project-task-actions">
-          <div className="project-task-actions-inner pmo-row-actions">
-          {!isGroup && canTimeTask(t) && (
-            Number(activeTimer?.task_id) === Number(t.id) ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm project-task-timer project-task-timer--running"
-                onClick={() => stopTimerOnTask(t)}
-                disabled={busy}
-                title="Stop work timer"
-              >
-                Stop · {formatElapsedMinutes(liveElapsedMinutes(activeTimer.started_at) || activeTimer.elapsed_minutes)}
-                <span className="sr-only">{timerTick}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm project-task-timer"
-                onClick={() => startTimerOnTask(t)}
-                disabled={busy || t.status === 'done'}
-                title="Start work timer"
-              >
-                Start
-              </button>
-            )
-          )}
-          {!isGroup && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAttachTask(t)} title="Attachments">📎</button>
-          )}
-          {!isGroup && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCommentTask(t)} title="Comments">💬</button>
-          )}
-          {canManage && !isGroup && t.status !== 'done' && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => markDone(t)} disabled={busy}>
-              Done
-            </button>
-          )}
-          {canManage && isGroup && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openAddModal({ kind: 'task', parent_id: String(t.id) })} disabled={busy}>
-              + Add
-            </button>
-          )}
-          {canManage && (
-            <button type="button" className="btn btn-ghost btn-sm project-task-delete" onClick={() => deleteTask(t.id, t.task_kind)} disabled={busy}>
-              Delete
-            </button>
-          )}
-          </div>
+          <TaskProgressBar value={isGroup ? gStats?.progress : t.progress_percent} />
         </td>
       </tr>
     );
@@ -700,7 +619,11 @@ export default function ProjectTasksPanel({
     const gStats = isGroup ? groupChildStats(t.id) : null;
 
     return (
-      <article key={t.id} className={`project-task-card ${isGroup ? 'project-task-card--group' : ''} ${due?.tone === 'danger' ? 'project-task-card--overdue' : ''}`}>
+      <article
+        key={t.id}
+        className={`project-task-card pmo-click-card ${isGroup ? 'project-task-card--group' : ''} ${due?.tone === 'danger' ? 'project-task-card--overdue' : ''}`}
+        {...openProps(() => setOpenTaskId(t.id))}
+      >
         <div className="project-task-card__head">
           <div>
             {isGroup ? (
@@ -711,6 +634,7 @@ export default function ProjectTasksPanel({
             <h3 className="project-task-card__title">{t.name}</h3>
             {!isGroup && t.parent_name && <p className="project-task-card__parent">{t.parent_name}</p>}
             {!isGroup && t.predecessor_name && <p className="project-task-card__parent">After: {t.predecessor_name}</p>}
+            {!isGroup && <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />}
           </div>
           {due && <span className={`project-task-due project-task-due--${due.tone}`}>{due.label}</span>}
         </div>
@@ -720,66 +644,34 @@ export default function ProjectTasksPanel({
         {isGroup && (
           <p className="project-task-card__assignee">{gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done</p>
         )}
-        <HoursField
-          estimated={t.estimated_hours}
-          actual={t.actual_hours}
-          readOnly={isGroup}
-          disabled={!canManage || isGroup}
-          onEstimatedChange={isGroup ? undefined : (v) => patchTask(t.id, { estimated_hours: v })}
-          onActualChange={isGroup ? undefined : (v) => patchTask(t.id, { actual_hours: v })}
-        />
-        <TaskProgressBar
-          value={isGroup ? gStats?.progress : t.progress_percent}
-          onChange={isGroup ? undefined : (v) => patchTask(t.id, { progress_percent: v })}
-          disabled={isGroup}
-        />
+        <HoursField estimated={t.estimated_hours} actual={t.actual_hours} readOnly />
+        <TaskProgressBar value={isGroup ? gStats?.progress : t.progress_percent} />
         <div className="project-task-card__dates">
           <span>Plan: {formatProjectDate(t.planned_start_date) || '—'} – {formatProjectDate(t.planned_end_date) || '—'}</span>
-        </div>
-        <div className="project-task-card__actions">
-          {!isGroup && canTimeTask(t) && (
-            Number(activeTimer?.task_id) === Number(t.id) ? (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm project-task-timer project-task-timer--running"
-                onClick={() => stopTimerOnTask(t)}
-                disabled={busy}
-              >
-                Stop · {formatElapsedMinutes(liveElapsedMinutes(activeTimer.started_at) || activeTimer.elapsed_minutes)}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm project-task-timer"
-                onClick={() => startTimerOnTask(t)}
-                disabled={busy || t.status === 'done'}
-              >
-                Start work
-              </button>
-            )
-          )}
-          {!isGroup && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAttachTask(t)} title="Attachments">📎</button>
-          )}
-          {!isGroup && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCommentTask(t)} title="Comments">💬</button>
-          )}
-          {canManage && !isGroup && t.status !== 'done' && (
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => markDone(t)} disabled={busy}>Mark done</button>
-          )}
-          {canManage && isGroup && (
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openAddModal({ kind: 'task', parent_id: String(t.id) })} disabled={busy}>+ Add</button>
-          )}
-          {canManage && (
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => deleteTask(t.id, t.task_kind)} disabled={busy}>Delete</button>
-          )}
         </div>
       </article>
     );
   };
 
+  const openTask = openTaskId != null ? tasks.find((t) => Number(t.id) === Number(openTaskId)) : null;
+  const openTaskBacklog = openTask
+    ? backlogItems.find((b) => b.task_id != null && Number(b.task_id) === Number(openTask.id))
+    : null;
+
   return (
     <div className="project-tasks-panel">
+      {notice && (
+        <div className="project-charts-filter-bar project-charts-filter-bar--inline" role="status">
+          <span>{notice}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setNotice('')}>Dismiss</button>
+        </div>
+      )}
+      {activeTimer?.started_at && !activeTimer.ended_at && (
+        <div className="project-charts-filter-bar project-charts-filter-bar--inline" role="status">
+          <span>Timer running on <strong>{activeTimer.task_name || `Task #${activeTimer.task_id}`}</strong> · {timerLabel()}</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => stopTimerOnTask({ id: activeTimer.task_id })} disabled={busy}>Stop timer</button>
+        </div>
+      )}
       {(chartFilter || statusFilter !== 'all' || assigneeFilter || taskSearch) && (
         <div className="project-charts-filter-bar project-charts-filter-bar--inline">
           <span>
@@ -838,7 +730,8 @@ export default function ProjectTasksPanel({
             id: 'overdue',
             label: 'Overdue',
             value: stats.overdue,
-            className: stats.overdue ? 'kpi-strip-item--warn' : '',
+            onClick: () => setStatusFilter('overdue'),
+            className: `${stats.overdue ? 'kpi-strip-item--warn' : ''} ${statusFilter === 'overdue' ? 'kpi-strip-item--active' : ''}`.trim(),
           },
           { id: 'est', label: 'Est hours', value: formatHours(stats.estHours) },
           { id: 'act', label: 'Actual hours', value: formatHours(stats.actHours) },
@@ -852,10 +745,18 @@ export default function ProjectTasksPanel({
             <input
               type="search"
               className="form-field__input pmo-filter-input"
-              placeholder="Task name or assignee…"
+              placeholder="Task, assignee, ticket or backlog ref…"
               value={taskSearch}
               onChange={(e) => setTaskSearch(e.target.value)}
             />
+          </label>
+          <label className="module-toolbar__field">
+            <span className="module-toolbar__label">Assignee</span>
+            <select className="form-field__input pmo-filter-input" value={assigneeFilter} onChange={(e) => setAssigneeFilter(e.target.value)}>
+              <option value="">Everyone</option>
+              <option value="Unassigned">Unassigned</option>
+              {allPeople.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
+            </select>
           </label>
           <label className="module-toolbar__field">
             <span className="module-toolbar__label">Sort</span>
@@ -899,7 +800,7 @@ export default function ProjectTasksPanel({
           </form>
         )}
         <p className="pmo-filter-summary" aria-live="polite">
-          {visibleTasks.length} of {tasks.length} rows · {viewMode === 'table' ? 'Table' : viewMode === 'board' ? 'Kanban' : 'Cards'} view
+          {visibleTasks.length} of {tasks.length} rows · {viewMode === 'table' ? 'Table' : viewMode === 'board' ? 'Kanban' : 'Cards'} view · Click a task to open it
         </p>
       </div>
 
@@ -1068,7 +969,7 @@ export default function ProjectTasksPanel({
                       <span className="form-field__label">{PHASE_UI.singular}</span>
                       <select
                         className="ui-input"
-                        value={addDraft.work_package_id || packageFilter || ''}
+                        value={addDraft.work_package_id || ''}
                         onChange={(e) => setAddDraft((d) => ({ ...d, work_package_id: e.target.value }))}
                       >
                         <option value="">— None —</option>
@@ -1102,10 +1003,12 @@ export default function ProjectTasksPanel({
         </div>
       )}
 
-      {tasks.length === 0 ? (
+      {loading && tasks.length === 0 ? (
+        <div className="page-loading">Loading tasks…</div>
+      ) : tasks.length === 0 ? (
         <UiEmptyState
           title="No tasks yet"
-          description="Use quick add for fast entry, or open Add task for assignee, dates, and groups."
+          description={canManage ? 'Use quick add for fast entry, or open Add task for assignee, dates, and groups.' : 'Tasks for this project will appear here.'}
           action={canManage && (
             <button type="button" className="btn btn-primary" onClick={() => openAddModal()}>+ Add task</button>
           )}
@@ -1114,7 +1017,7 @@ export default function ProjectTasksPanel({
         <UiEmptyState
           title="No tasks match filters"
           description="Try clearing search or status filters."
-          action={<button type="button" className="btn btn-secondary" onClick={() => { setStatusFilter('all'); setTaskSearch(''); onClearChartFilter?.(); }}>Clear filters</button>}
+          action={<button type="button" className="btn btn-secondary" onClick={() => { setStatusFilter('all'); setAssigneeFilter(''); setTaskSearch(''); onClearChartFilter?.(); }}>Clear filters</button>}
         />
       ) : viewMode === 'board' ? (
         <div className="task-kanban">
@@ -1122,22 +1025,13 @@ export default function ProjectTasksPanel({
             <section key={col} className="task-kanban__col">
               <h3 className="task-kanban__title">{col === 'new' ? 'New' : col === 'ongoing' ? 'In progress' : 'Done'}</h3>
               {visibleTasks.filter((t) => t.task_kind !== 'group' && String(t.status || 'new') === col).map((t) => (
-                <article key={t.id} className="task-kanban__card">
+                <article key={t.id} className="task-kanban__card pmo-click-card" {...openProps(() => setOpenTaskId(t.id))}>
                   <strong>{t.name}</strong>
                   <p className="pmo-data-list__meta">{t.assignee_name || 'Unassigned'}</p>
                   {t.predecessor_name && <p className="pmo-data-list__meta">After: {t.predecessor_name}</p>}
-                  <div className="pmo-row-actions">
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCommentTask(t)}>💬</button>
-                    {canManage && col !== 'done' && (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => patchTask(t.id, { status: col === 'new' ? 'ongoing' : 'done', progress_percent: col === 'ongoing' ? 100 : t.progress_percent })}
-                      >
-                        {col === 'new' ? 'Start' : 'Complete'}
-                      </button>
-                    )}
-                  </div>
+                  <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />
+                  <TaskProgressBar value={t.progress_percent} />
+                  {t.planned_end_date && <p className="pmo-data-list__meta">Due {formatProjectDate(t.planned_end_date)}</p>}
                 </article>
               ))}
             </section>
@@ -1167,7 +1061,6 @@ export default function ProjectTasksPanel({
               <col className="col-dates hide-lg" />
               <col className="col-hours" />
               <col className="col-progress" />
-              <col className="col-actions" />
             </colgroup>
             <thead>
               <tr>
@@ -1179,7 +1072,6 @@ export default function ProjectTasksPanel({
                 <th className="hide-lg">Actual</th>
                 <th title="Estimated / actual hours">Hours</th>
                 <th>Progress</th>
-                <th className="table-actions-col">Actions</th>
               </tr>
             </thead>
             <tbody>{visibleTasks.map(renderTaskRow)}</tbody>
@@ -1187,22 +1079,23 @@ export default function ProjectTasksPanel({
         </DataListShell>
       )}
 
-      {attachTask && (
-        <div className="modal-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && setAttachTask(null)}>
-          <div className="modal-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-dialog-header project-create-header">
-              <h2 className="modal-dialog-title">Task attachments</h2>
-              <p className="project-create-subtitle">{attachTask.name}</p>
-              <button type="button" className="modal-dialog-close" onClick={() => setAttachTask(null)} aria-label="Close">×</button>
-            </div>
-            <div className="project-create-panel">
-              <EntityAttachments entityType="task" entityId={attachTask.id} />
-            </div>
-          </div>
-        </div>
-      )}
-      {commentTask && (
-        <TaskCommentsModal task={commentTask} onClose={() => setCommentTask(null)} />
+      {openTask && (
+        <TaskDetailModal
+          key={openTask.id}
+          task={openTask}
+          tasks={tasks}
+          people={assigneePeopleFor(openTask.assignee_id, openTask.assignee_name)}
+          workPackages={workPackages}
+          backlog={openTaskBacklog}
+          canManage={canManage}
+          canUpdate={canUpdateTask(user, openTask, rosterPeople?.length ? rosterPeople : allPeople)}
+          canContribute={canContribute}
+          timer={renderTimer(openTask)}
+          onClose={() => setOpenTaskId(null)}
+          onSaved={handleSaved}
+          onDelete={(t) => deleteTask(t.id, t.task_kind)}
+          onAddSubtask={(g) => { setOpenTaskId(null); openAddModal({ kind: 'task', parent_id: String(g.id) }); }}
+        />
       )}
     </div>
   );

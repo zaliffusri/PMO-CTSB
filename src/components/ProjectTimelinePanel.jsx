@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import UiEmptyState from './UiEmptyState';
-import { formatProjectDate, deadlineSummary } from '../../lib/pmoMetrics.js';
+import { formatProjectDate, deadlineSummary, todayIso } from '../../lib/pmoMetrics.js';
 import { deliveryScopeLabel, PHASE_UI } from '../../lib/projectConstants.js';
 import { phaseStatusLabel } from '../../lib/phaseConstants.js';
 
@@ -201,28 +201,28 @@ export default function ProjectTimelinePanel({
     [preset, tasks, phases, project],
   );
   const months = useMemo(() => monthLabels(rangeStart, rangeEnd), [rangeStart, rangeEnd]);
-  const todayLeft = markerPosition(toDateInput(new Date()), rangeStart, rangeEnd);
+  const todayLeft = markerPosition(todayIso(), rangeStart, rangeEnd);
 
   const leafTasks = useMemo(() => {
     let list = (tasks || []).filter((t) => t.task_kind !== 'group');
-    const wp = localWpFilter || workPackageFilter;
+    const wp = localWpFilter;
     if (wp) list = list.filter((t) => String(t.work_package_id) === String(wp));
     return list.sort((a, b) => {
       const da = a.planned_start_date || a.planned_end_date || '';
       const db = b.planned_start_date || b.planned_end_date || '';
       return String(da).localeCompare(String(db));
     });
-  }, [tasks, localWpFilter, workPackageFilter]);
+  }, [tasks, localWpFilter]);
 
   const filteredPhases = useMemo(() => {
     let list = [...(phases || [])];
-    const wp = localWpFilter || workPackageFilter;
+    const wp = localWpFilter;
     if (wp) list = list.filter((p) => String(p.work_package_id) === String(wp));
     return list.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-  }, [phases, localWpFilter, workPackageFilter]);
+  }, [phases, localWpFilter]);
 
   const stats = useMemo(() => {
-    const today = toDateInput(new Date());
+    const today = todayIso();
     const withDates = leafTasks.filter((t) => t.planned_start_date || t.planned_end_date).length;
     const overdue = leafTasks.filter((t) => {
       const due = t.planned_end_date;
@@ -331,7 +331,7 @@ export default function ProjectTimelinePanel({
       {!hasContent ? (
         <UiEmptyState
           title="No timeline data yet"
-          description="Add planned dates on tasks or initialize delivery phases to see the schedule."
+          description="Add planned dates on tasks or target dates on milestones to see the schedule."
           action={onGoToTasks ? (
             <button type="button" className="btn btn-primary btn-sm" onClick={onGoToTasks}>Go to tasks</button>
           ) : null}

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { store } from '../db/store.js';
 import { canCreateProject, personIdForUser } from '../lib/permissions.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
+import { canAccessProject, getVisibleProjectIdSet } from '../lib/projectScope.js';
 
 export const timeSessionsRouter = Router();
 
@@ -56,6 +57,10 @@ timeSessionsRouter.get('/active', asyncHandler(async (req, res) => {
 timeSessionsRouter.get('/task/:taskId', asyncHandler(async (req, res) => {
   const taskId = +req.params.taskId;
   if (!Number.isFinite(taskId)) return res.status(400).json({ error: 'Invalid task id' });
+  const task = await store.findProjectTaskById(taskId);
+  if (!task || !canAccessProject(req.user, task.project_id, await getVisibleProjectIdSet(store, req.user))) {
+    return res.status(404).json({ error: 'Task not found' });
+  }
   const rows = await store.listTimeSessions({ task_id: taskId });
   const enriched = await Promise.all(rows.map((r) => enrichSession(r)));
   res.json(enriched);

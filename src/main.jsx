@@ -5,6 +5,8 @@ import { ThemeProvider } from './ThemeContext';
 import { AuthProvider } from './AuthContext';
 import { BrandingProvider } from './context/BrandingContext';
 import { LocaleProvider } from './context/LocaleContext';
+import { restoreSsoReturn } from './utils/ssoReturn';
+import TicketFeedback from './pages/TicketFeedback';
 import './index.css';
 import './styles/auth.css';
 import './styles/theme-modes.css';
@@ -57,16 +59,25 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
   });
 }
 
+const feedbackMatch = window.location.pathname.match(/^\/feedback\/([^/]+)\/?$/);
+if (!feedbackMatch) restoreSsoReturn();
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <ThemeProvider>
       <BrandingProvider>
         <LocaleProvider>
-          <AuthProvider>
+          {feedbackMatch ? (
             <ErrorBoundary>
-              <App />
+              <TicketFeedback token={feedbackMatch[1]} />
             </ErrorBoundary>
-          </AuthProvider>
+          ) : (
+            <AuthProvider>
+              <ErrorBoundary>
+                <App />
+              </ErrorBoundary>
+            </AuthProvider>
+          )}
         </LocaleProvider>
       </BrandingProvider>
     </ThemeProvider>

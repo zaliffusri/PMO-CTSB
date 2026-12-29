@@ -21,7 +21,7 @@ export async function seedDemo() {
     await store.updateSettings({ demo_seed_version: DEMO_SEED_VERSION });
     console.log(
       `[demo] Loaded sample data (v${DEMO_SEED_VERSION}). ` +
-      'Login: admin@pmo.local / admin123 | pmo@pmo.local / pmo123 | finance@pmo.local / finance123',
+      'Login: admin@pmo.local / admin123 | zaliff@cybersolution.com.my / Helpdesk123 | nurulnabilah@cybersolution.com.my / Helpdesk123 | aina@cybersolution.com.my / Helpdesk123',
     );
   }
 }

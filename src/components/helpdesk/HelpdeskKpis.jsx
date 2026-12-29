@@ -1,6 +1,6 @@
 import { useLocale } from '../../context/LocaleContext';
 
-export default function HelpdeskKpis({ stats }) {
+export default function HelpdeskKpis({ stats, onShowResolved }) {
   const { t } = useLocale();
   return (
     <section className="dashboard-stats kpi-strip helpdesk-kpis" aria-label={t('helpdesk.summary')}>
@@ -24,6 +24,15 @@ export default function HelpdeskKpis({ stats }) {
         <span className="dashboard-stat-label">{t('helpdesk.backlog')}</span>
         <span className="dashboard-stat-value pmo-stat-warning">{stats.backlog}</span>
       </div>
+      <button
+        type="button"
+        className="dashboard-stat-card helpdesk-kpi-button"
+        onClick={onShowResolved}
+        title="Show resolved tickets waiting to be closed"
+      >
+        <span className="dashboard-stat-label">To close</span>
+        <span className="dashboard-stat-value">{stats.resolved || 0}</span>
+      </button>
       <div className={`dashboard-stat-card ${stats.slaBreached ? 'has-issue' : ''}`}>
         <span className="dashboard-stat-label">{t('helpdesk.slaBreached')}</span>
         <span className="dashboard-stat-value pmo-stat-danger">{stats.slaBreached || 0}</span>

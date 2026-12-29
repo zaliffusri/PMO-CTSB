@@ -253,7 +253,7 @@ export default function Finance() {
 
   const exportPortfolio = () => {
     if (!summary?.projects?.length) return;
-    const header = ['Project', 'Client', 'Current phase', 'Engagement', 'Contract value', 'Paid', 'Invoiced (unpaid)', 'Collection %'];
+    const header = ['Project', 'Client', 'Current milestone', 'Engagement', 'Contract value', 'Paid', 'Invoiced (unpaid)', 'Collection %'];
     const rows = summary.projects.map((p) => {
       const pct = p.total_contract > 0 ? Math.round((p.total_paid / p.total_contract) * 100) : 0;
       return [
@@ -417,7 +417,7 @@ export default function Finance() {
         <div className="card section-card">
           <UiEmptyState
             title="No payment milestones yet"
-            description="PMO can initialize delivery phases in each project workspace. Payment amounts and statuses will appear here for finance review."
+            description="PMO can add milestones in each project workspace. Payment amounts and statuses will appear here for finance review."
             action={<Link to="/projects" className="btn btn-primary btn-sm">Go to projects</Link>}
           />
         </div>
@@ -653,7 +653,7 @@ export default function Finance() {
                       <th>Project</th>
                       <th>Phase</th>
                       <th className="hide-mobile">Scope</th>
-                      <th>Current phase</th>
+                      <th>Current milestone</th>
                       <th className="finance-col-money">Contract</th>
                       <th className="finance-col-money">Paid</th>
                       <th>Collected</th>
@@ -702,7 +702,7 @@ export default function Finance() {
                       <tr>
                         <th>Project</th>
                         <th className="hide-mobile">Client</th>
-                        <th>Current phase</th>
+                        <th>Current milestone</th>
                         <th className="hide-mobile">Engagement</th>
                         <th className="finance-col-money">Contract</th>
                         <th className="finance-col-money">Paid</th>

@@ -17,8 +17,10 @@ export default function HelpdeskEscalateModal({
     <div className="modal-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="modal-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="modal-dialog-header project-create-header">
-          <h2 className="modal-dialog-title">Escalate to {nextLevel}</h2>
-          <p className="project-create-subtitle">{issue.title}</p>
+          <div>
+            <h2 className="modal-dialog-title">Escalate to {nextLevel}</h2>
+            <p className="project-create-subtitle">{issue.title}</p>
+          </div>
         </div>
         <form className="project-create-form" onSubmit={onSubmit}>
           <div className="project-create-panel">

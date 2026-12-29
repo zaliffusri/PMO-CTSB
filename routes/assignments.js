@@ -1,10 +1,19 @@
 import { Router } from 'express';
 import { store } from '../db/store.js';
-import { isMailerConfigured, sendAssignmentEmail } from '../lib/mailer.js';
+import { isMailerConfigured, isTeamsNotifyEnabled, sendAssignmentEmail } from '../lib/mailer.js';
 import { notifyPersonInApp } from '../lib/notifyUser.js';
 import { normalizeProjectAssignmentRole, PROJECT_ASSIGNMENT_ROLES } from '../lib/projectConstants.js';
+import { canCreateProject } from '../lib/permissions.js';
+import { logProjectActivity } from '../lib/projectActivity.js';
 
 export const assignmentsRouter = Router();
+
+assignmentsRouter.use((req, res, next) => {
+  if (req.method !== 'GET' && !canCreateProject(req.user)) {
+    return res.status(403).json({ error: 'Only PMO can manage project teams' });
+  }
+  next();
+});
 
 function normalizePersonName(s) {
   return String(s || '')
@@ -42,7 +51,7 @@ async function resolveAssigneeEmail(person) {
 
 /** @returns {'sent'|'no_recipient'|'smtp_not_configured'|'failed'} */
 async function notifyAssignmentEmail({ person, project, roleInProject, actorName, action }) {
-  if (!(await isMailerConfigured())) {
+  if (!(await isTeamsNotifyEnabled()) && !(await isMailerConfigured())) {
     console.warn('assignments: SMTP not configured; assignment email skipped');
     return 'smtp_not_configured';
   }
@@ -59,6 +68,7 @@ async function notifyAssignmentEmail({ person, project, roleInProject, actorName
       to: recipient,
       personName: person?.name,
       projectName: project?.name || String(project?.id || ''),
+      projectId: project?.id,
       roleInProject,
       assignedBy: actorName,
       action,
@@ -126,6 +136,8 @@ assignmentsRouter.post('/', async (req, res) => {
       return res.status(500).json({ error: e.message || 'Failed to save assignment to database' });
     }
     store.persistToSupabase().catch((err) => console.warn('assignments POST full persist:', err.message));
+    await logProjectActivity(store, pa.project_id, req.user,
+      `Added ${person?.name || 'member'} to the team as ${pa.role_in_project}`);
     const email_notification = await notifyAssignmentEmail({
       person,
       project,
@@ -171,6 +183,8 @@ assignmentsRouter.delete('/:id', async (req, res) => {
     return res.status(500).json({ error: e.message || 'Failed to save to database' });
   }
   store.persistToSupabase().catch((err) => console.warn('assignments DELETE full persist:', err.message));
+  const person = await resolvePersonForAssignment(existing.person_id);
+  await logProjectActivity(store, existing.project_id, req.user, `Removed ${person?.name || 'member'} from the team`);
   res.status(204).send();
 });
 
@@ -212,6 +226,10 @@ assignmentsRouter.put('/:id', async (req, res) => {
     return res.status(500).json({ error: e.message || 'Failed to save to database' });
   }
   store.persistToSupabase().catch((err) => console.warn('assignments PUT full persist:', err.message));
+  if (pa.role_in_project !== existing.role_in_project) {
+    await logProjectActivity(store, pa.project_id, req.user,
+      `Changed ${person?.name || 'member'}'s role to ${pa.role_in_project || 'Member'}`);
+  }
   const email_notification = await notifyAssignmentEmail({
     person,
     project,

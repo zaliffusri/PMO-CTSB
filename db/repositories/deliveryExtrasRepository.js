@@ -7,6 +7,50 @@ function coll(getData, key) {
   return data[key];
 }
 
+function isMissingColumn(err, column) {
+  const msg = String(err?.message || err || '');
+  return msg.includes(column) && /schema cache|PGRST204|does not exist|Could not find/i.test(msg);
+}
+
+async function ensureColumn(table, column, type) {
+  try {
+    const { getPgPool } = await import('../runtime/pgPool.js');
+    const pool = getPgPool();
+    if (!pool) return false;
+    await pool.query(`alter table public.${table} add column if not exists ${column} ${type}`);
+    await pool.query("NOTIFY pgrst, 'reload schema'").catch(() => {});
+    return true;
+  } catch (e) {
+    console.warn(`ensure ${table}.${column}:`, e?.message || e);
+    return false;
+  }
+}
+
+/** Write with an optional newer column, adding it when the schema is behind. */
+async function writeWithOptionalColumn(write, payload, { table, column, type, dropOnMissing = false }) {
+  try {
+    return await write(payload);
+  } catch (e) {
+    if (payload[column] === undefined || !isMissingColumn(e, column)) throw e;
+    const { [column]: value, ...rest } = payload;
+    if (value == null) return write(rest);
+    if (await ensureColumn(table, column, type)) {
+      try {
+        return await write(payload);
+      } catch (retryErr) {
+        if (!isMissingColumn(retryErr, column)) throw retryErr;
+      }
+    }
+    if (dropOnMissing) return write(rest);
+    const err = new Error(`Cannot save ${column}: database column is missing. Run migration 20261228060000_project_workspace_improvements.sql.`);
+    err.status = 503;
+    throw err;
+  }
+}
+
+const RAID_DUE = { table: 'raid_items', column: 'due_date', type: 'date' };
+const COMMENT_AUTHOR = { table: 'task_comments', column: 'author_name', type: 'text', dropOnMissing: true };
+
 export function createDeliveryExtrasRepository(ctx) {
   const { getData, save } = ctx;
 
@@ -50,11 +94,16 @@ export function createDeliveryExtrasRepository(ctx) {
         impact: row.impact || 'medium',
         owner_person_id: row.owner_person_id != null && row.owner_person_id !== '' ? +row.owner_person_id : null,
         mitigation: row.mitigation || null,
+        due_date: row.due_date || null,
         updated_at: new Date().toISOString(),
       };
       if (!payload.title) throw new Error('Title is required');
       if (!isDbMode()) return addLocal('raid_items', payload);
-      return dbInsert('raid_items', payload);
+      return writeWithOptionalColumn((p) => dbInsert('raid_items', p), payload, RAID_DUE);
+    },
+    async findRaidById(id) {
+      if (!isDbMode()) return coll(getData, 'raid_items').find((r) => Number(r.id) === Number(id)) || null;
+      return dbSelect('raid_items', { filters: { id: Number(id) }, maybeSingle: true });
     },
     async updateRaid(id, patch) {
       if (!isDbMode()) {
@@ -65,7 +114,11 @@ export function createDeliveryExtrasRepository(ctx) {
         save();
         return arr[i];
       }
-      return dbUpdate('raid_items', Number(id), { ...patch, updated_at: new Date().toISOString() });
+      return writeWithOptionalColumn(
+        (p) => dbUpdate('raid_items', Number(id), p),
+        { ...patch, updated_at: new Date().toISOString() },
+        RAID_DUE,
+      );
     },
     async deleteRaid(id) {
       if (!isDbMode()) {
@@ -94,11 +147,12 @@ export function createDeliveryExtrasRepository(ctx) {
       };
       if (!payload.body) throw new Error('Comment is required');
       if (!isDbMode()) return addLocal('task_comments', payload);
-      return dbInsert('task_comments', payload);
+      const saved = await writeWithOptionalColumn((p) => dbInsert('task_comments', p), payload, COMMENT_AUTHOR);
+      return { ...saved, author_name: saved?.author_name || payload.author_name };
     },
 
     async listProjectActivity(projectId) {
-      if (!isDbMode()) return listLocal('project_activity', { project_id: projectId });
+      if (!isDbMode()) return (await listLocal('project_activity', { project_id: projectId })).slice(0, 50);
       return dbSelect('project_activity', {
         filters: { project_id: Number(projectId) },
         order: 'id',

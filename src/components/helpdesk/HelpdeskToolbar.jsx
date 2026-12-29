@@ -1,8 +1,10 @@
 import {
   ISSUE_STATUSES,
   HELPDESK_LEVEL_FILTERS,
-  ISSUE_INCIDENT_TYPES,
+  ISSUE_CATEGORIES,
+  ISSUE_CATEGORIES_LEGACY,
 } from '../../../lib/issueConstants.js';
+import { SLA_FILTERS, SLA_SORTS } from '../../../lib/slaFilter.js';
 import { useEpbtModules } from '../../hooks/useEpbtModules.js';
 
 export default function HelpdeskToolbar({
@@ -16,6 +18,10 @@ export default function HelpdeskToolbar({
   onModuleFilterChange,
   incidentFilter,
   onIncidentFilterChange,
+  slaFilter,
+  onSlaFilterChange,
+  sortBy,
+  onSortChange,
   mineOnly,
   onMineOnlyChange,
   hasExtraFilters,
@@ -32,7 +38,7 @@ export default function HelpdeskToolbar({
           <input
             type="search"
             className="form-field__input helpdesk-filter-input"
-            placeholder="Ticket, title, client ref, PBLID…"
+            placeholder="Ticket, title, PBLID…"
             value={searchQuery}
             onChange={(e) => onSearchQueryChange(e.target.value)}
           />
@@ -40,9 +46,18 @@ export default function HelpdeskToolbar({
         <label className="module-toolbar__field">
           <span className="module-toolbar__label">Status</span>
           <select className="form-field__input helpdesk-filter-input" value={filter} onChange={(e) => onFilterChange(e.target.value)}>
-            <option value="open">Open (active)</option>
+            <option value="active">Active (not closed)</option>
             <option value="all">All statuses</option>
             {ISSUE_STATUSES.map((s) => (
+              <option key={s.id} value={s.id}>{s.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="module-toolbar__field">
+          <span className="module-toolbar__label">SLA</span>
+          <select className="form-field__input helpdesk-filter-input" value={slaFilter} onChange={(e) => onSlaFilterChange(e.target.value)}>
+            <option value="all">All SLA</option>
+            {SLA_FILTERS.map((s) => (
               <option key={s.id} value={s.id}>{s.label}</option>
             ))}
           </select>
@@ -66,12 +81,17 @@ export default function HelpdeskToolbar({
           </select>
         </label>
         <label className="module-toolbar__field">
-          <span className="module-toolbar__label">Type</span>
+          <span className="module-toolbar__label">Category</span>
           <select className="form-field__input helpdesk-filter-input" value={incidentFilter} onChange={(e) => onIncidentFilterChange(e.target.value)}>
-            <option value="all">All types</option>
-            {ISSUE_INCIDENT_TYPES.map((t) => (
+            <option value="all">All categories</option>
+            {ISSUE_CATEGORIES.map((t) => (
               <option key={t.id} value={t.id}>{t.label}</option>
             ))}
+            <optgroup label="Tiket lama">
+              {ISSUE_CATEGORIES_LEGACY.map((t) => (
+                <option key={t.id} value={t.id}>{t.label}</option>
+              ))}
+            </optgroup>
           </select>
         </label>
         <label className="module-toolbar__field">
@@ -83,6 +103,14 @@ export default function HelpdeskToolbar({
           >
             <option value="all">All tickets</option>
             <option value="mine">My tickets</option>
+          </select>
+        </label>
+        <label className="module-toolbar__field">
+          <span className="module-toolbar__label">Sort</span>
+          <select className="form-field__input helpdesk-filter-input" value={sortBy} onChange={(e) => onSortChange(e.target.value)}>
+            {SLA_SORTS.map((s) => (
+              <option key={s.id} value={s.id}>{s.label}</option>
+            ))}
           </select>
         </label>
         {hasExtraFilters && (

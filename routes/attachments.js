@@ -8,7 +8,19 @@ import {
   readAttachmentFile,
   deleteAttachmentFile,
 } from '../lib/attachmentStorage.js';
-import { canAssignIssues } from '../lib/permissions.js';
+import { canAssignIssues, canCreateProject, isHrUser } from '../lib/permissions.js';
+import { canCommentOnIssue, canViewIssue } from '../lib/issueAccess.js';
+import { getVisibleProjectIdSet, canAccessProject } from '../lib/projectScope.js';
+import { canContributeToProject } from '../lib/projectAccess.js';
+import { logProjectActivity } from '../lib/projectActivity.js';
+
+const SCOPED_TYPES = new Set(['issue', 'task', 'project']);
+
+async function canSeeProject(user, projectId) {
+  if (isHrUser(user)) return false;
+  const visible = await getVisibleProjectIdSet(store, user);
+  return canAccessProject(user, projectId, visible);
+}
 
 export const attachmentsRouter = Router();
 
@@ -22,19 +34,26 @@ async function enrichAttachment(att) {
   };
 }
 
-async function entityExists(entityType, entityId) {
+async function entityExists(entityType, entityId, user, { write = false } = {}) {
   const id = +entityId;
   if (entityType === 'issue') {
-    const issues = await store.listIssues();
-    return issues.some((i) => i.id === id);
+    const issue = await store.findIssueById(id);
+    if (!(await canViewIssue(store, user, issue))) return false;
+    return !write || canCommentOnIssue(user, issue, await store.listPeople());
   }
   if (entityType === 'backlog') {
     const backlogs = await store.listBacklogs();
     return backlogs.some((b) => b.id === id);
   }
   if (entityType === 'task') {
-    const tasks = await store.listProjectTasks();
-    return tasks.some((t) => t.id === id);
+    const task = await store.findProjectTaskById(id);
+    if (!task || !(await canSeeProject(user, task.project_id))) return false;
+    return !write || canContributeToProject(user);
+  }
+  if (entityType === 'project') {
+    const project = await store.findProjectById(id, { includeCover: false });
+    if (!project || !(await canSeeProject(user, id))) return false;
+    return !write || canCreateProject(user);
   }
   if (entityType === 'activity') {
     if (typeof store.findActivityById !== 'function') return false;
@@ -50,7 +69,7 @@ attachmentsRouter.get('/', async (req, res) => {
   if (!ATTACHMENT_ENTITY_TYPES.has(entityType) || !entityId) {
     return res.status(400).json({ error: 'entity_type and entity_id are required' });
   }
-  if (!(await entityExists(entityType, entityId))) {
+  if (!(await entityExists(entityType, entityId, req.user))) {
     return res.status(404).json({ error: 'Entity not found' });
   }
   const list = await Promise.all(
@@ -67,7 +86,10 @@ attachmentsRouter.post('/', async (req, res) => {
     if (!ATTACHMENT_ENTITY_TYPES.has(entityType) || !entityId) {
       return res.status(400).json({ error: 'entity_type and entity_id are required' });
     }
-    if (!(await entityExists(entityType, entityId))) {
+    if (!(await entityExists(entityType, entityId, req.user, { write: true }))) {
+      if (SCOPED_TYPES.has(entityType) && await entityExists(entityType, entityId, req.user)) {
+        return res.status(403).json({ error: 'You do not have permission to add attachments here' });
+      }
       return res.status(404).json({ error: 'Entity not found' });
     }
 
@@ -115,6 +137,9 @@ attachmentsRouter.post('/', async (req, res) => {
       target_id: id,
       summary: `Attached ${att.file_name} to ${entityType} #${entityId}`,
     });
+    if (entityType === 'project') {
+      await logProjectActivity(store, entityId, req.user, `Added document “${att.file_name}”`);
+    }
     try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
     res.status(201).json(att);
   } catch (e) {
@@ -137,6 +162,9 @@ attachmentsRouter.get('/:id/file', async (req, res) => {
     if (!att || att.kind !== 'file' || !att.storage_path) {
       return res.status(404).json({ error: 'File not found' });
     }
+    if (SCOPED_TYPES.has(att.entity_type) && !(await entityExists(att.entity_type, att.entity_id, req.user))) {
+      return res.status(404).json({ error: 'File not found' });
+    }
     const buffer = await readAttachmentFile(att.storage_path);
     res.setHeader('Content-Type', att.mime_type || 'application/octet-stream');
     res.setHeader('Content-Disposition', `inline; filename="${path.basename(att.file_name)}"`);
@@ -151,6 +179,12 @@ attachmentsRouter.delete('/:id', async (req, res) => {
   const att = await store.findAttachment(+req.params.id);
   if (!att) return res.status(404).json({ error: 'Attachment not found' });
 
+  if (SCOPED_TYPES.has(att.entity_type) && !(await entityExists(att.entity_type, att.entity_id, req.user))) {
+    return res.status(404).json({ error: 'Attachment not found' });
+  }
+  if (att.entity_type === 'project' && !canCreateProject(req.user)) {
+    return res.status(403).json({ error: 'Only PMO can remove project documents' });
+  }
   const isOwner = att.uploaded_by_user_id === req.user.id;
   if (!isOwner && !canAssignIssues(req.user)) {
     return res.status(403).json({ error: 'You can only delete your own attachments' });
@@ -170,6 +204,9 @@ attachmentsRouter.delete('/:id', async (req, res) => {
     target_id: att.id,
     summary: `Removed attachment ${att.file_name} from ${att.entity_type} #${att.entity_id}`,
   });
+  if (att.entity_type === 'project') {
+    await logProjectActivity(store, att.entity_id, req.user, `Removed document “${att.file_name}”`);
+  }
   try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
   res.json({ ok: true });
 });

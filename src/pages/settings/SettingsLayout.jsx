@@ -9,6 +9,8 @@ const SETTINGS_TABS = [
   { to: '/settings/branding', key: 'nav.branding' },
   { to: '/settings/locations', key: 'nav.locations' },
   { to: '/settings/modules', key: 'nav.modules' },
+  { to: '/settings/helpdesk', key: 'nav.helpdeskSla' },
+  { to: '/settings/teams', key: 'nav.teamsNotify' },
   { to: '/settings/email', key: 'nav.email' },
   { to: '/settings/microsoft', key: 'nav.microsoft' },
 ];

@@ -3,30 +3,22 @@ import UiEmptyState from '../UiEmptyState';
 import { priorityClass, levelClass } from '../../utils/issueUi';
 import { statusLabel, helpdeskStageShortLabel } from '../../utils/helpdeskUi';
 import {
-  ISSUE_STATUSES,
-  ISSUE_CATEGORIES,
   incidentTypeLabel,
+  issueCategoryLabel,
+  issuePriorityLabel,
   intakeChannelLabel,
 } from '../../../lib/issueConstants.js';
-import { nextSupportLevel, supportLevelLabel } from '../../../lib/issueWorkflow.js';
+import { supportLevelLabel } from '../../../lib/issueWorkflow.js';
 import { useLocale } from '../../context/LocaleContext';
 
 export default function HelpdeskIssueTable({
   visible,
   issuesLength,
   selectedIssueId,
-  people,
-  mayAssign,
-  backlogByIssue,
-  saving,
   onOpenIssue,
-  onPatchIssue,
-  onOpenResolve,
-  onOpenEscalate,
-  onPromoteToBacklog,
   onShowForm,
-  canResolve,
-  canEscalate,
+  sortBy = 'default',
+  onSortChange,
 }) {
   const { t } = useLocale();
   if (visible.length === 0) {
@@ -47,143 +39,110 @@ export default function HelpdeskIssueTable({
           <colgroup>
             <col className="col-ticket" />
             <col className="col-narrow" />
-            <col className="col-narrow" />
+            <col className="col-level" />
             <col className="col-issue" />
             <col className="col-priority" />
             <col className="col-status" />
-            <col className="col-dates hide-mobile" />
+            <col className="col-sla hide-mobile" />
             <col className="col-dates hide-mobile" />
             <col className="col-package hide-mobile" />
             <col className="col-assignee" />
-            <col className="col-actions" />
           </colgroup>
           <thead>
             <tr>
-              <th>{t('common.ticket')}</th>
+              <th className="helpdesk-ticket">{t('common.clientRef')}</th>
               <th>{t('common.module')}</th>
               <th>{t('common.level')}</th>
               <th className="pmo-data-list__col-primary">{t('common.issue')}</th>
               <th>{t('common.priority')}</th>
               <th>{t('common.status')}</th>
-              <th className="hide-mobile">{t('common.sla')}</th>
-              <th className="hide-mobile">{t('common.clientRef')}</th>
+              <th
+                className="hide-mobile"
+                aria-sort={sortBy === 'sla_asc' ? 'ascending' : sortBy === 'sla_desc' ? 'descending' : 'none'}
+              >
+                <button
+                  type="button"
+                  className={`helpdesk-sort-btn${sortBy !== 'default' ? ' is-active' : ''}`}
+                  title="Sort by SLA time left"
+                  onClick={() => onSortChange?.(sortBy === 'sla_asc' ? 'sla_desc' : sortBy === 'sla_desc' ? 'default' : 'sla_asc')}
+                >
+                  {t('common.sla')}
+                  <span aria-hidden="true">{sortBy === 'sla_asc' ? '↑' : sortBy === 'sla_desc' ? '↓' : '↕'}</span>
+                </button>
+              </th>
+              <th className="hide-mobile">{t('common.organisation')}</th>
               <th className="hide-mobile">{t('common.project')}</th>
               <th>{t('common.assignee')}</th>
-              <th>{t('common.actions')}</th>
             </tr>
           </thead>
           <tbody>
-            {visible.map((issue) => {
-              const nextLevel = nextSupportLevel(issue.support_level);
-              return (
-                <tr key={issue.id} className={selectedIssueId === issue.id ? 'helpdesk-row--selected' : ''}>
-                  <td className="helpdesk-ticket">{issue.ticket_no}</td>
-                  <td>
-                    <span className="project-meta-chip" title={issue.epbt_module_label || issue.epbt_module}>
-                      {issue.module_code || '—'}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={levelClass(issue.helpdesk_stage)} title={issue.helpdesk_stage_label || supportLevelLabel(issue.support_level)}>
-                      {helpdeskStageShortLabel(issue)}
-                    </span>
-                  </td>
-                  <td className="pmo-data-list__primary">
-                    <button type="button" className="helpdesk-title helpdesk-title--link" onClick={() => onOpenIssue(issue)}>
-                      {issue.title}
-                    </button>
-                    <div className="pmo-table-muted">
-                      {incidentTypeLabel(issue.incident_type) || ISSUE_CATEGORIES.find((c) => c.id === issue.category)?.label}
-                      {issue.intake_channel && ` · ${intakeChannelLabel(issue.intake_channel)}`}
-                      {issue.client_name && ` · ${issue.client_name}`}
-                    </div>
-                  </td>
-                  <td>
-                    <span className={`issue-priority ${priorityClass(issue.priority)}`}>{issue.priority}</span>
-                  </td>
-                  <td>
-                    {mayAssign ? (
-                      <select
-                        className="pmo-cell-select gantt-input gantt-input--select helpdesk-select"
-                        value={issue.status}
-                        onChange={(e) => onPatchIssue(issue.id, { status: e.target.value })}
-                      >
-                        {ISSUE_STATUSES.map((s) => (
-                          <option key={s.id} value={s.id}>{s.label}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      <span className="project-meta-chip">{statusLabel(issue.status)}</span>
-                    )}
-                  </td>
-                  <td className="hide-mobile">
-                    <span className={`sla-badge ${issue.sla_breached ? 'sla-badge--breach' : ''}`}>
-                      {issue.sla_label || '—'}
-                    </span>
-                  </td>
-                  <td className="hide-mobile helpdesk-ext-ref">
-                    {issue.external_ticket_ref || '—'}
-                  </td>
-                  <td className="hide-mobile">
-                    {issue.project_id ? (
-                      <Link to={`/projects/${issue.project_id}`} className="pmo-link-strong">{issue.project_name}</Link>
-                    ) : '—'}
-                  </td>
-                  <td>
-                    {mayAssign ? (
-                      <select
-                        className="pmo-cell-select gantt-input gantt-input--select helpdesk-select"
-                        value={issue.assignee_person_id || ''}
-                        onChange={(e) => onPatchIssue(issue.id, {
-                          assignee_person_id: e.target.value ? +e.target.value : null,
-                        })}
-                      >
-                        <option value="">Unassigned</option>
-                        {people.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      issue.assignee_name || '—'
-                    )}
-                  </td>
-                  <td className="table-actions-col pmo-row-actions">
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => onOpenIssue(issue)}>View</button>
-                    {backlogByIssue.has(issue.id) ? (
-                      <Link
-                        to={`/projects/${backlogByIssue.get(issue.id).project_id}?tab=backlog`}
-                        className="btn btn-ghost btn-sm"
-                      >
-                        {backlogByIssue.get(issue.id).ref_no}
-                      </Link>
-                    ) : (
-                      <>
-                        {canResolve(issue) && (
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenResolve(issue)} disabled={saving}>
-                            Solved
-                          </button>
-                        )}
-                        {canEscalate(issue) && (
-                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => onOpenEscalate(issue)} disabled={saving}>
-                            → {nextLevel}
-                          </button>
-                        )}
-                        {issue.can_promote_backlog && (
-                          <button
-                            type="button"
-                            className="btn btn-primary btn-sm"
-                            onClick={() => onPromoteToBacklog(issue)}
-                            disabled={saving}
-                          >
-                            → Backlog
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {visible.map((issue) => (
+              <tr
+                key={issue.id}
+                className={`helpdesk-row${selectedIssueId === issue.id ? ' helpdesk-row--selected' : ''}`}
+                tabIndex={0}
+                onClick={() => onOpenIssue(issue)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onOpenIssue(issue);
+                  }
+                }}
+              >
+                <td className="helpdesk-ticket">
+                  {issue.ticket_no}
+                </td>
+                <td>
+                  <span className="project-meta-chip" title={issue.epbt_module_label || issue.epbt_module}>
+                    {issue.module_code || '—'}
+                  </span>
+                </td>
+                <td>
+                  <span className={levelClass(issue.helpdesk_stage)} title={issue.helpdesk_stage_label || supportLevelLabel(issue.support_level)}>
+                    {helpdeskStageShortLabel(issue)}
+                  </span>
+                </td>
+                <td className="pmo-data-list__primary">
+                  <span className="helpdesk-title">{issue.title}</span>
+                  <div className="pmo-table-muted">
+                    {issue.category ? issueCategoryLabel(issue.category) : incidentTypeLabel(issue.incident_type)}
+                    {issue.intake_channel && ` · ${intakeChannelLabel(issue.intake_channel)}`}
+                    {issue.osticket_status_label && ` · ${issue.osticket_status_label}`}
+                  </div>
+                </td>
+                <td>
+                  <span className={`issue-priority ${priorityClass(issue.priority)}`}>{issuePriorityLabel(issue.priority)}</span>
+                </td>
+                <td>
+                  <span className="project-meta-chip">{statusLabel(issue.status)}</span>
+                  {issue.backlog_status_label && (
+                    <div className="pmo-table-muted">Backlog: {issue.backlog_status_label}</div>
+                  )}
+                </td>
+                <td className="hide-mobile">
+                  <span className={`sla-badge ${issue.sla_breached ? 'sla-badge--breach' : ''}`}>
+                    {issue.sla_label || '—'}
+                  </span>
+                </td>
+                <td className="hide-mobile">
+                  {issue.client_name || '—'}
+                </td>
+                <td className="hide-mobile">
+                  {issue.project_id ? (
+                    <Link
+                      to={`/projects/${issue.project_id}`}
+                      className="pmo-link-strong"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {issue.project_name}
+                    </Link>
+                  ) : '—'}
+                </td>
+                <td>
+                  {issue.assignee_name || '—'}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>

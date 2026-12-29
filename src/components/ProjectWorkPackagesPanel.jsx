@@ -4,6 +4,7 @@ import { useSubmitLock } from '../hooks/useSubmitLock';
 import UiEmptyState from './UiEmptyState';
 import { DELIVERY_SCOPE_TYPES, PHASE_UI, deliveryScopeLabel } from '../../lib/projectConstants.js';
 import { WORK_PACKAGE_STATUSES, workPackageStatusLabel } from '../../lib/workPackageConstants.js';
+import { formatProjectDate } from '../../lib/pmoMetrics.js';
 
 const EMPTY_FORM = {
   name: '',
@@ -70,8 +71,8 @@ export default function ProjectWorkPackagesPanel({
       description: wp.description || '',
       classification: wp.classification || '',
       status: wp.status || 'active',
-      start_date: wp.start_date || '',
-      end_date: wp.end_date || '',
+      start_date: wp.start_date ? String(wp.start_date).slice(0, 10) : '',
+      end_date: wp.end_date ? String(wp.end_date).slice(0, 10) : '',
     });
     setShowForm(true);
   };
@@ -185,12 +186,14 @@ export default function ProjectWorkPackagesPanel({
                   <span className="work-package-card__stat-value">{wp.open_backlog_count}</span>
                   <span className="work-package-card__stat-label">Open backlog</span>
                 </div>
-                <div className="work-package-card__stat">
-                  <span className="work-package-card__stat-value work-package-card__stat-value--money">
-                    {formatMoney(wp.total_contract)}
-                  </span>
-                  <span className="work-package-card__stat-label">Contract</span>
-                </div>
+                {wp.total_contract != null && (
+                  <div className="work-package-card__stat">
+                    <span className="work-package-card__stat-value work-package-card__stat-value--money">
+                      {formatMoney(wp.total_contract)}
+                    </span>
+                    <span className="work-package-card__stat-label">Contract</span>
+                  </div>
+                )}
               </div>
 
               <p className="work-package-card__meta">
@@ -200,7 +203,7 @@ export default function ProjectWorkPackagesPanel({
                   'No active payment milestone'
                 )}
                 {(wp.start_date || wp.end_date) && (
-                  <> · {wp.start_date || '—'} → {wp.end_date || 'Open'}</>
+                  <> · {formatProjectDate(wp.start_date) || '—'} → {formatProjectDate(wp.end_date) || 'Open'}</>
                 )}
               </p>
 
@@ -268,13 +271,13 @@ export default function ProjectWorkPackagesPanel({
                 </div>
                 <div className="form-field">
                   <label className="form-field__label" htmlFor="wp-end">End date</label>
-                  <input id="wp-end" type="date" className="form-field__input ui-input" value={form.end_date} onChange={(e) => setForm((f) => ({ ...f, end_date: e.target.value }))} />
+                  <input id="wp-end" type="date" min={form.start_date || undefined} className="form-field__input ui-input" value={form.end_date} onChange={(e) => setForm((f) => ({ ...f, end_date: e.target.value }))} />
                 </div>
               </div>
               <div className="project-create-footer">
                 <button type="button" className="btn btn-secondary" onClick={closeForm}>Cancel</button>
                 <button type="submit" className="btn btn-primary project-create-footer__primary" disabled={busy}>
-                  {busy ? 'Saving…' : editingId ? 'Save' : 'Add package'}
+                  {busy ? 'Saving…' : editingId ? 'Save' : PHASE_UI.add}
                 </button>
               </div>
             </form>

@@ -58,7 +58,7 @@ export function createTimeSessionsRepository(ctx, getStore) {
     });
   }
 
-  async function createSession({ task_id, person_id, project_id, started_at }) {
+  async function createSession({ task_id, person_id, project_id, started_at, billable }) {
     const row = {
       task_id: Number(task_id),
       person_id: Number(person_id),
@@ -66,7 +66,7 @@ export function createTimeSessionsRepository(ctx, getStore) {
       started_at: started_at || new Date().toISOString(),
       ended_at: null,
       minutes: null,
-      billable: row.billable !== false,
+      billable: billable !== false,
       approved_at: null,
       approved_by_user_id: null,
       created_at: new Date().toISOString(),
@@ -116,6 +116,13 @@ export function createTimeSessionsRepository(ctx, getStore) {
       const nextActual = Math.round(((Number(task.actual_hours) || 0) + hoursAdded) * 10) / 10;
       await store.updateProjectTask(task.id, { actual_hours: nextActual });
       task.actual_hours = nextActual;
+      if (task.backlog_id) {
+        const backlog = await store.findBacklogById(task.backlog_id).catch(() => null);
+        if (backlog && Number(backlog.task_id) === Number(task.id)) {
+          await store.updateBacklog(backlog.id, { actual_hours: nextActual })
+            .catch((e) => console.warn('timer → backlog hours:', e?.message || e));
+        }
+      }
     }
 
     return { session: updatedSession, minutes, hoursAdded, task: task || null };

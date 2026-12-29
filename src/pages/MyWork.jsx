@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import BacklogDetailModal from '../components/BacklogDetailModal';
+import { backlogSlaText } from '../components/BacklogTaskLink';
+import { canCreateProject } from '../../lib/permissions.js';
 import { api } from '../api';
 import { useAuth } from '../AuthContext';
 import PageHeader from '../components/PageHeader';
@@ -7,21 +10,25 @@ import UiEmptyState from '../components/UiEmptyState';
 import PageLoadError from '../components/PageLoadError';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import { priorityClass } from '../utils/issueUi';
-import { OPEN_BACKLOG_STATUSES, BACKLOG_STATUSES, backlogTypeLabel } from '../../lib/backlogConstants.js';
-import { ISSUE_STATUSES } from '../../lib/issueConstants.js';
-import { supportLevelLabel } from '../../lib/issueWorkflow.js';
+import { BACKLOG_STATUSES, backlogTypeLabel } from '../../lib/backlogConstants.js';
+import { ISSUE_STATUSES, issuePriorityLabel } from '../../lib/issueConstants.js';
+import { helpdeskStageForIssue } from '../../lib/issueWorkflow.js';
+import { todayIso } from '../../lib/pmoMetrics.js';
+import { TASK_STATUS_LABELS } from '../../lib/taskStatus.js';
 import {
   resolveMyPerson,
   isMyTask,
-  isMyBacklog,
+  isMyIssue,
   taskDueMeta,
   priorityWeight,
   sortWorkItems,
+  selectMyBacklogs,
   formatDueDate,
   formatActivityTime,
 } from '../../lib/myWorkUtils.js';
 import { formatActivityDisplayTitle } from '../utils/calendarUtils.js';
 import { formatElapsedMinutes, liveElapsedMinutes } from '../utils/timeSessionUi.js';
+import { TIMESHEETS_ENABLED } from '../../lib/hoursUtils.js';
 import { useLocale } from '../context/LocaleContext';
 
 const OPEN_ISSUE_STATUSES = new Set(['open', 'in_progress', 'waiting_agency']);
@@ -167,7 +174,7 @@ function WorkItemRow({ item, onMarkDone, busy, showProgress }) {
           {item.statusLabel}
         </span>
         {item.priority && item.priority !== 'medium' && (
-          <span className={`issue-priority ${priorityClass(item.priority)}`}>{item.priority}</span>
+          <span className={`issue-priority ${priorityClass(item.priority)}`}>{item.priorityLabel || item.priority}</span>
         )}
       </div>
       <div className="my-work-table__due">
@@ -281,20 +288,22 @@ export default function MyWork() {
   const [timerTick, setTimerTick] = useState(0);
   const { pending: busy, run } = useSubmitLock();
 
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
+  const today = useMemo(() => todayIso(), []);
 
   const load = useCallback(() => {
     setLoading(true);
     setLoadError(null);
-    const activityParams = user?.id
-      ? { person_id: user.id, from: today, to: today }
-      : { from: today, to: today };
+    const peopleRequest = api.people.list();
+    const activitiesRequest = peopleRequest.then((pe) => {
+      const me = resolveMyPerson(pe, user);
+      return me ? api.activities.list({ person_id: me.id, from: today, to: today }) : [];
+    }).catch(() => []);
     Promise.all([
       api.projectTasks.list(),
       api.issues.list({ mine: '1' }),
       api.backlogs.list(),
-      api.people.list(),
-      api.activities.list(activityParams).catch(() => []),
+      peopleRequest,
+      activitiesRequest,
       api.timeSessions.active().catch(() => null),
     ])
       .then(([tk, iss, bl, pe, act, timer]) => {
@@ -336,42 +345,60 @@ export default function MyWork() {
     return isMyTask(t, myPerson, user);
   }), [tasks, myPerson, user]);
 
-  const myBacklogs = useMemo(() => backlogs.filter((b) => {
-    if (!OPEN_BACKLOG_STATUSES.has(b.status)) return false;
-    return isMyBacklog(b, myPerson, user);
-  }), [backlogs, myPerson, user]);
+  const { items: myBacklogs, coveredIds: coveredBacklogIds } = useMemo(
+    () => selectMyBacklogs(backlogs, myTasks, myPerson, user),
+    [backlogs, myTasks, myPerson, user],
+  );
 
   const openIssues = useMemo(
-    () => issues.filter((i) => OPEN_ISSUE_STATUSES.has(i.status)),
-    [issues],
+    () => issues.filter((i) => OPEN_ISSUE_STATUSES.has(i.status)
+      && isMyIssue(i, myPerson, user)
+      && !coveredBacklogIds.has(Number(i.backlog_id))),
+    [issues, coveredBacklogIds, myPerson, user],
   );
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openBacklogId = searchParams.get('backlog');
+  const openBacklogItem = openBacklogId
+    ? backlogs.find((b) => Number(b.id) === Number(openBacklogId)) || null
+    : null;
+  const closeBacklog = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('backlog');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const workItems = useMemo(() => {
     const items = [];
 
+    const backlogByTask = new Map(backlogs.filter((b) => b.task_id != null).map((b) => [Number(b.task_id), b]));
     myTasks.forEach((t) => {
       const due = taskDueMeta(t);
-      const urgent = due.tone === 'danger' || due.tone === 'warning';
+      const source = backlogByTask.get(Number(t.id));
+      const sourcePw = source ? priorityWeight(source.priority) : 0;
+      const urgent = due.tone === 'danger' || due.tone === 'warning' || Boolean(source?.issue_sla_breached) || sourcePw >= 3;
       items.push({
         id: `task-${t.id}`,
         kind: 'task',
         typeLabel: 'Task',
         title: t.name,
         projectName: t.project_name,
-        subtitle: t.work_package_name || null,
-        href: `/projects/${t.project_id}?tab=tasks`,
-        priority: null,
-        priorityWeight: urgent ? 3 : 1,
+        subtitle: (source?.issue_ticket_no
+          ? [source.issue_ticket_no, backlogSlaText(source)]
+          : [source?.ref_no, t.work_package_name]).filter(Boolean).join(' · ') || null,
+        href: `/projects/${t.project_id}?tab=tasks&task=${t.id}`,
+        priority: source?.priority || null,
+        priorityWeight: sourcePw || (urgent ? 3 : 1),
         dueLabel: due.label,
         dueTone: due.tone,
         dueSort: due.days ?? 99999,
-        urgencyScore: due.tone === 'danger' ? 100 : due.tone === 'warning' ? 60 : 10,
+        urgencyScore: (due.tone === 'danger' || source?.issue_sla_breached ? 100 : due.tone === 'warning' ? 60 : 10) + sourcePw * 5,
         urgent,
         progress: t.progress_percent ?? 0,
-        statusLabel: t.status || 'new',
+        statusLabel: TASK_STATUS_LABELS[t.status] || 'New',
         canComplete: true,
         raw: t,
-        searchText: `${t.name} ${t.project_name} ${t.work_package_name || ''}`.toLowerCase(),
+        searchText: `${t.name} ${t.project_name} ${t.work_package_name || ''} ${source?.ref_no || ''} ${source?.issue_ticket_no || ''}`.toLowerCase(),
       });
     });
 
@@ -384,8 +411,10 @@ export default function MyWork() {
         typeLabel: 'Backlog',
         title: `${b.ref_no}: ${b.title}`,
         projectName: b.project_name,
-        subtitle: backlogTypeLabel(b.item_type),
-        href: `/projects/${b.project_id}?tab=backlog`,
+        subtitle: [backlogTypeLabel(b.item_type), b.issue_ticket_no, backlogSlaText(b)].filter(Boolean).join(' · '),
+        href: b.project_accessible === false
+          ? `/my-work?backlog=${b.id}`
+          : `/projects/${b.project_id}?tab=backlog&backlog=${b.id}`,
         priority: b.priority,
         priorityWeight: pw,
         dueLabel: b.target_date ? formatDueDate(b.target_date) : null,
@@ -403,21 +432,23 @@ export default function MyWork() {
 
     openIssues.forEach((i) => {
       const pw = priorityWeight(i.priority);
-      const urgent = pw >= 3 || i.status === 'waiting_agency';
+      const urgent = pw >= 3 || i.status === 'waiting_agency' || Boolean(i.sla_breached);
+      const hasSla = Boolean(i.sla_label) && !i.sla_exempt;
       items.push({
         id: `issue-${i.id}`,
         kind: 'helpdesk',
         typeLabel: 'Ticket',
         title: `${i.ticket_no}: ${i.title}`,
         projectName: i.project_name || i.client_name,
-        subtitle: `${supportLevelLabel(i.support_level)} · ${labelFrom(ISSUE_STATUSES, i.status)}`,
+        subtitle: helpdeskStageForIssue(i).label,
         href: `/helpdesk?issue=${i.id}`,
         priority: i.priority,
+        priorityLabel: issuePriorityLabel(i.priority),
         priorityWeight: pw,
-        dueLabel: null,
-        dueTone: 'muted',
-        dueSort: 99997,
-        urgencyScore: urgent ? 80 + pw * 5 : 15 + pw,
+        dueLabel: hasSla ? i.sla_label : null,
+        dueTone: i.sla_breached ? 'danger' : hasSla ? 'ok' : 'muted',
+        dueSort: hasSla ? Math.floor((Number(i.sla_remaining_minutes) || 0) / 540) : 99997,
+        urgencyScore: i.sla_breached ? 100 + pw : urgent ? 80 + pw * 5 : 15 + pw,
         urgent,
         progress: null,
         statusLabel: labelFrom(ISSUE_STATUSES, i.status),
@@ -428,7 +459,7 @@ export default function MyWork() {
     });
 
     return items;
-  }, [myTasks, myBacklogs, openIssues]);
+  }, [myTasks, myBacklogs, openIssues, backlogs]);
 
   const q = search.trim().toLowerCase();
   const filteredItems = useMemo(() => {
@@ -533,13 +564,15 @@ export default function MyWork() {
           <div className="my-work-active-timer__actions">
             {activeTimer.project_id && (
               <Link
-                to={`/projects/${activeTimer.project_id}?tab=tasks`}
+                to={`/projects/${activeTimer.project_id}?tab=tasks&task=${activeTimer.task_id}`}
                 className="btn btn-secondary btn-sm"
               >
                 {t('myWork.openTask')}
               </Link>
             )}
-            <Link to="/timesheets" className="btn btn-ghost btn-sm">{t('myWork.timesheets')}</Link>
+            {TIMESHEETS_ENABLED && (
+              <Link to="/timesheets" className="btn btn-ghost btn-sm">{t('myWork.timesheets')}</Link>
+            )}
             <button type="button" className="btn btn-primary btn-sm" onClick={stopActiveTimer} disabled={busy}>
               {t('myWork.stopTimer')}
             </button>
@@ -817,6 +850,30 @@ export default function MyWork() {
         )}
         </div>
       </div>
+      {openBacklogItem && (
+        <BacklogDetailModal
+          item={openBacklogItem}
+          people={people}
+          user={user}
+          canManage={canCreateProject(user)}
+          onClose={closeBacklog}
+          onUpdated={(updated) => {
+            setBacklogs((prev) => prev.map((b) => (
+              Number(b.id) === Number(updated.id) ? { ...b, ...updated } : b
+            )));
+            if (updated.issue_id) api.issues.list({ mine: '1' }).then(setIssues).catch(() => {});
+            if (updated.task_id && !openBacklogItem.task_id) api.projectTasks.list().then(setTasks).catch(() => {});
+          }}
+          onPromoted={() => {
+            closeBacklog();
+            load();
+          }}
+          onDeleted={() => {
+            closeBacklog();
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }

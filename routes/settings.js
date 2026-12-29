@@ -2,9 +2,11 @@ import { Router } from 'express';
 import { store } from '../db/store.js';
 import { requireAdmin } from '../middleware/requireAuth.js';
 import { defaultSettings } from '../lib/defaultSettings.js';
+import { validateHelpdeskSlaPayload } from '../lib/sla.js';
 import { validateEpbtModulesPayload } from '../lib/epbtModules.js';
 import { validateImageDataUrl } from '../lib/validateImageDataUrl.js';
 import { isMailerConfigured, invalidateMailerCache, sendAssignmentEmail } from '../lib/mailer.js';
+import { mergeTeamsNotify, publicTeamsNotify, resolveTeamsNotify, sendTeamsNotification } from '../lib/teamsWorkflow.js';
 import { publicSmtpStatus, resolveSmtpConfig } from '../lib/smtpConfig.js';
 import {
   publicTeamsCalendarStatus,
@@ -33,6 +35,7 @@ async function settingsForClient(raw, { includeSecrets = false } = {}) {
   delete s.ms_calendar_tokens;
   return {
     ...s,
+    teams_notify: publicTeamsNotify(s.teams_notify),
     azure_ad_client_id: azureClientId,
     azure_ad_tenant_id: String(s.azure_ad_tenant_id || 'common').trim() || 'common',
     azure_ad_allow_signup: s.azure_ad_allow_signup !== false,
@@ -85,6 +88,12 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: checked.error });
     }
     patch.epbt_modules = checked.modules;
+  }
+
+  if (body.helpdesk_sla !== undefined) {
+    const checked = validateHelpdeskSlaPayload(body.helpdesk_sla);
+    if (!checked.ok) return res.status(400).json({ error: checked.error });
+    patch.helpdesk_sla = checked.policy;
   }
 
   if (body.reference_office_name !== undefined) {
@@ -201,9 +210,15 @@ settingsRouter.put('/', requireAdmin, async (req, res) => {
     patch.teams_calendar_sync = body.teams_calendar_sync === true || body.teams_calendar_sync === 'true';
   }
 
+  const cur = await store.getSettings();
+  if (body.teams_notify !== undefined) {
+    const merged = mergeTeamsNotify(cur.teams_notify, body.teams_notify);
+    if (!merged.ok) return res.status(400).json({ error: merged.error });
+    patch.teams_notify = merged.value;
+  }
+
   // Changing provider with the old password left in place causes Gmail 535 BadCredentials
   // (e.g. Microsoft 365 password kept after switching back to Gmail).
-  const cur = await store.getSettings();
   const nextService = patch.smtp_service !== undefined
     ? String(patch.smtp_service || '').toLowerCase()
     : String(cur.smtp_service || '').toLowerCase();
@@ -263,6 +278,7 @@ settingsRouter.post('/test-email', requireAdmin, async (req, res) => {
       roleInProject: null,
       assignedBy: 'C360 Settings',
       action: 'assigned',
+      external: true,
     });
     if (!result.sent) {
       return res.status(502).json({ error: result.reason || 'Failed to send', smtp_status: await publicSmtpStatus() });
@@ -279,6 +295,33 @@ settingsRouter.post('/test-email', requireAdmin, async (req, res) => {
         : raw,
     });
   }
+});
+
+/** Admin: post a test card through each saved Teams workflow, even before Teams is turned on. */
+settingsRouter.post('/test-teams', requireAdmin, async (req, res) => {
+  const to = String(req.body?.to || req.user?.email || '').trim();
+  if (!to.includes('@')) return res.status(400).json({ error: 'Provide a valid recipient email in "to"' });
+  const cfg = resolveTeamsNotify((await store.getSettings()).teams_notify);
+  if (!cfg.url) return res.status(400).json({ error: 'Save the workflow link first.' });
+  const failed = [];
+  for (const [name, url] of [['Main', cfg.url], ['Backup', cfg.backup_url]]) {
+    if (!url) continue;
+    try {
+      await sendTeamsNotification({ url }, {
+        to,
+        category: 'Settings',
+        heading: 'Teams notifications are working',
+        intro: `${name} workflow test. PMO work notifications will arrive here.`,
+        tone: 'success',
+        link: '/my-work',
+        ctaLabel: 'Open PMO',
+      });
+    } catch (e) {
+      failed.push(`${name} workflow: ${e.message}`);
+    }
+  }
+  if (failed.length) return res.status(502).json({ error: failed.join('. ') });
+  res.json({ ok: true, to, backup_tested: Boolean(cfg.backup_url) });
 });
 
 /** Admin: confirm Graph app credentials can reach Outlook / Teams calendars. */

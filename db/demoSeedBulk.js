@@ -4,18 +4,22 @@
  */
 import { templateForClassification } from '../lib/phaseConstants.js';
 import { EPBT_MODULES } from '../lib/epbtModules.js';
+import { ISSUE_CATEGORIES, incidentTypeForCategory } from '../lib/issueConstants.js';
+import { issueCategoryToBacklogType } from '../lib/backlogConstants.js';
+import { backlogCategoryForIssue } from '../lib/issueWorkflow.js';
+import { nextBacklogRefNo } from '../lib/issueBacklogLink.js';
+import { suggestProjectShortCode } from '../lib/projectShortCode.js';
 
 const ISSUE_STATUSES = ['open', 'in_progress', 'waiting_agency', 'resolved'];
 const ISSUE_STATUS_WEIGHTS = [0.35, 0.28, 0.12, 0.25];
 const SUPPORT_LEVELS = ['L1', 'L2'];
 const SUPPORT_LEVEL_WEIGHTS = [0.62, 0.38];
 const PRIORITIES = ['low', 'medium', 'high', 'critical'];
-const CATEGORIES = ['defect', 'support', 'change_request', 'data', 'access', 'infrastructure', 'other'];
-const INCIDENT_TYPES = ['bug_defect', 'inquiry', 'change_request', 'issue', 'request'];
-const INTAKE = ['helpdesk', 'email', 'call', 'whatsapp', 'walk_in'];
+const CATEGORIES = ISSUE_CATEGORIES.map((c) => c.id);
+const INTAKE = ['helpdesk'];
 
 const BACKLOG_TYPES = ['inquiry', 'issue', 'bug_defect', 'cr', 'changes', 'golive'];
-const BACKLOG_SOURCES = ['scope', 'helpdesk', 'cr', 'inquiry', 'recurring', 'manual'];
+const BACKLOG_SOURCES = ['scope', 'cr', 'inquiry', 'recurring', 'manual'];
 const BACKLOG_STATUSES = ['open', 'in_progress', 'fixed', 'closed'];
 const BACKLOG_STATUS_WEIGHTS = [0.32, 0.28, 0.22, 0.18];
 
@@ -183,9 +187,25 @@ export async function seedBulkVolumeData(store, ctx) {
     'Certificate expiry on staging environment',
   ];
 
+  const codes = await ensureDemoShortCodes(store);
+  const rosters = new Map();
+  for (const a of await store.listAssignments()) {
+    const pid = Number(a.project_id);
+    if (!rosters.has(pid)) rosters.set(pid, []);
+    rosters.get(pid).push(Number(a.person_id));
+  }
+  const staffed = projectIds.filter((pid) => rosters.get(Number(pid))?.length);
+  const teamPick = (pid) => pick(rosters.get(Number(pid)) || people);
+  const projectClients = new Map();
+  for (const p of await store.listProjectsEnriched({ limit: 500 })) {
+    projectClients.set(Number(p.id), p.client_ids?.[0] ?? null);
+  }
+  const clientFor = (pid) => projectClients.get(Number(pid)) || pick(clientIds);
+  const names = new Map((await store.listPeople()).map((p) => [Number(p.id), p.name]));
+
   // —— Helpdesk issues (~200) ——
   let ticketSeq = 6;
-  const issueIds = [];
+  const promotable = [];
   const ISSUE_BULK_COUNT = 200;
   for (let i = 0; i < ISSUE_BULK_COUNT; i++) {
     const mod = EPBT_MODULES[i % EPBT_MODULES.length];
@@ -193,17 +213,22 @@ export async function seedBulkVolumeData(store, ctx) {
     const ticketNo = `eT-${code}-${pad4(ticketSeq++)}`;
     const status = pickWeighted(ISSUE_STATUS_WEIGHTS, ISSUE_STATUSES);
     const daysAgo = Math.floor(Math.random() * 120);
-    const projectId = pick(projectIds);
-    const clientId = pick(clientIds);
-    const assignee = pick(people);
+    const projectId = pick(staffed);
+    const clientId = clientFor(projectId);
+    const assignee = teamPick(projectId);
+    const category = pick(CATEGORIES);
+    const priority = pick(PRIORITIES);
+    const level = pickWeighted(SUPPORT_LEVEL_WEIGHTS, SUPPORT_LEVELS);
+    const title = `${issueTitles[i % issueTitles.length]} (#${i + 1})`;
+    const externalRef = `QA-HD-2026-${pad4(200 + i)}`;
     const id = await store.addIssue({
       ticket_no: ticketNo,
-      title: `${issueTitles[i % issueTitles.length]} (#${i + 1})`,
+      title,
       description: `Bulk demo ticket for module ${mod.label}. Generated for volume testing.`,
-      status,
-      priority: pick(PRIORITIES),
-      category: pick(CATEGORIES),
-      incident_type: pick(INCIDENT_TYPES),
+      status: level === 'L2' && status === 'open' ? 'in_progress' : status,
+      priority,
+      category,
+      incident_type: incidentTypeForCategory(category),
       module_code: code,
       epbt_module: mod.label,
       intake_channel: pick(INTAKE),
@@ -212,55 +237,99 @@ export async function seedBulkVolumeData(store, ctx) {
       client_id: clientId,
       assignee_person_id: assignee,
       reporter_user_id: i % 3 === 0 ? adminId : pmoId,
-      external_ticket_ref: `QA-HD-2026-${pad4(200 + i)}`,
-      support_level: pickWeighted(SUPPORT_LEVEL_WEIGHTS, SUPPORT_LEVELS),
-      l1_assignee_label: 'CTSB | Helpdesk L1',
-      l2_assignee_label: status !== 'open' ? 'CTSB | Senior Support' : null,
+      external_ticket_ref: externalRef,
+      support_level: level,
+      l1_assignee_label: level === 'L1' ? `CTSB | ${names.get(Number(assignee))}` : 'CTSB | Helpdesk L1',
+      l2_assignee_label: level === 'L2' ? `CTSB | ${names.get(Number(assignee))}` : null,
       created_at: isoDaysAgo(daysAgo, 8 + (i % 9)),
       updated_at: isoDaysAgo(Math.max(0, daysAgo - 2), 14),
       resolved_at: status === 'resolved' ? isoDaysAgo(Math.max(0, daysAgo - 1), 16) : null,
+      ...(status === 'resolved'
+        ? { resolution_method: 'ticket', resolution_notes: 'Resolved and confirmed on the ticket' }
+        : {}),
     });
-    issueIds.push(id);
+    if (backlogCategoryForIssue({ category })) {
+      promotable.push({ id, title, projectId, clientId, assignee, category, priority, code, externalRef });
+    }
   }
 
   // —— Backlog items (~120) ——
   const backlogIds = [];
+  const refs = [];
   const BACKLOG_BULK_COUNT = 120;
   for (let i = 0; i < BACKLOG_BULK_COUNT; i++) {
-    const projectId = pick(projectIds);
-    const mod = EPBT_MODULES[i % EPBT_MODULES.length];
-    const refNo = `${mod.code}-${1000 + i}`;
+    const issue = i < 35 ? promotable[i] : null;
+    const projectId = issue ? issue.projectId : pick(staffed);
+    const moduleCode = issue ? issue.code : EPBT_MODULES[i % EPBT_MODULES.length].code;
+    const refNo = nextBacklogRefNo({
+      backlogs: refs,
+      menu: issue ? 'HD' : 'GEN',
+      projectShortCode: codes.get(Number(projectId)),
+      moduleCode,
+    });
+    refs.push({ ref_no: refNo });
+    const type = issue ? issueCategoryToBacklogType(issue.category) : pick(BACKLOG_TYPES);
+    const helpdeskCr = Boolean(issue) && type === 'cr';
     const status = pickWeighted(BACKLOG_STATUS_WEIGHTS, BACKLOG_STATUSES);
-    const assignee = pick(people);
+    const assignee = issue ? issue.assignee : teamPick(projectId);
+    const title = issue ? issue.title : `${issueTitles[i % issueTitles.length]} (scope ${i + 1})`;
+    const estimated = 4 + (i % 12) * 4;
+    const actual = status === 'fixed' || status === 'closed' ? 8 + (i % 6) * 2 : null;
     const saved = await store.addBacklog({
       ref_no: refNo,
       project_id: projectId,
-      title: `Backlog item ${refNo}: ${issueTitles[i % issueTitles.length]}`,
+      title,
       description: `Prioritized work from helpdesk or scope — bulk seed ${i + 1}.`,
-      item_type: pick(BACKLOG_TYPES),
-      source: pick(BACKLOG_SOURCES),
+      item_type: type,
+      source: issue ? 'helpdesk' : pick(BACKLOG_SOURCES),
       status,
-      priority: pick(PRIORITIES),
+      priority: issue ? issue.priority : pick(PRIORITIES),
       assignee_person_id: assignee,
       created_by_user_id: createdBy,
-      module_code: mod.code,
-      client_id: pick(clientIds),
-      external_ticket_ref: i % 4 === 0 ? `QA-HD-2026-${pad4(200 + i)}` : null,
-      estimated_hours: 4 + (i % 12) * 4,
-      actual_hours: status === 'fixed' || status === 'closed' ? 8 + (i % 6) * 2 : null,
+      module_code: moduleCode,
+      client_id: issue ? issue.clientId : clientFor(projectId),
+      issue_id: issue ? issue.id : null,
+      external_ticket_ref: issue ? issue.externalRef : null,
+      estimated_hours: estimated,
+      actual_hours: actual,
+      approval_status: type === 'cr' ? (status === 'open' && !helpdeskCr ? 'pending' : 'approved') : null,
     });
     const id = saved?.id ?? saved;
     backlogIds.push(id);
-    if (i < 35 && issueIds[i]) {
-      await store.updateBacklog(id, { issue_id: issueIds[i] });
-      await store.updateIssue(issueIds[i], { backlog_ref: refNo, status: 'in_progress' });
+    if (issue) {
+      const done = status === 'fixed' || status === 'closed';
+      await store.updateIssue(issue.id, {
+        backlog_ref: refNo,
+        status: status === 'closed' ? 'closed' : done ? 'resolved' : 'in_progress',
+        resolution_method: done ? 'ticket' : null,
+        resolution_notes: done ? `Work for ${refNo} is done` : null,
+      });
+      if (helpdeskCr) {
+        const start = dayOffset(-10 + (i % 8));
+        const taskId = await store.addProjectTask({
+          project_id: projectId,
+          name: title,
+          task_kind: 'task',
+          assignee_id: assignee,
+          planned_start_date: start,
+          planned_end_date: dayOffset(5 + (i % 10)),
+          actual_start_date: status === 'open' ? null : start,
+          actual_end_date: done ? dayOffset(-1) : null,
+          progress_percent: done ? 100 : status === 'open' ? 0 : 40,
+          status: done ? 'done' : status === 'open' ? 'new' : 'ongoing',
+          estimated_hours: estimated,
+          actual_hours: actual,
+          backlog_id: id,
+        });
+        await store.updateBacklog(id, { task_id: taskId, status: status === 'open' ? 'in_progress' : status });
+      }
     }
   }
 
   // —— Project tasks (~90) ——
   const TASK_BULK_COUNT = 90;
   for (let i = 0; i < TASK_BULK_COUNT; i++) {
-    const projectId = pick(projectIds);
+    const projectId = pick(staffed);
     const status = pickWeighted(TASK_STATUS_WEIGHTS, TASK_STATUSES);
     const progress = status === 'done' ? 100 : status === 'ongoing' ? 15 + (i % 8) * 10 : 0;
     const start = dayOffset(-30 + (i % 25));
@@ -269,7 +338,7 @@ export async function seedBulkVolumeData(store, ctx) {
       project_id: projectId,
       name: `Task ${i + 1}: ${issueTitles[i % issueTitles.length]}`,
       task_kind: 'task',
-      assignee_id: pick(people),
+      assignee_id: teamPick(projectId),
       planned_start_date: start,
       planned_end_date: end,
       actual_start_date: status !== 'new' ? start : null,
@@ -278,7 +347,7 @@ export async function seedBulkVolumeData(store, ctx) {
       status,
       estimated_hours: 8 + (i % 10) * 4,
       actual_hours: status === 'done' ? 10 + (i % 8) * 3 : (status === 'ongoing' ? 4 + i : null),
-      backlog_id: i < backlogIds.length && i % 3 === 0 ? backlogIds[i] : null,
+      backlog_id: null,
     });
   }
 
@@ -363,6 +432,25 @@ export async function seedBulkVolumeData(store, ctx) {
     totalPeople: people.length,
     totalProjects: projectIds.length,
   };
+}
+
+/** Give every demo project a unique short code. */
+export async function ensureDemoShortCodes(store) {
+  const projects = await store.listProjects();
+  const used = new Set(projects.map((p) => p.short_code).filter(Boolean));
+  const codes = new Map();
+  for (const p of projects) {
+    let code = p.short_code;
+    if (!code) {
+      const base = suggestProjectShortCode(p.name) || 'PRJ';
+      code = base;
+      for (let n = 2; used.has(code); n++) code = `${base.slice(0, 13)}${n}`;
+      used.add(code);
+      await store.updateProject(p.id, { short_code: code });
+    }
+    codes.set(Number(p.id), code);
+  }
+  return codes;
 }
 
 function pickN(arr, n) {

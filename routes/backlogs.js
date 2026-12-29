@@ -13,7 +13,11 @@ import {
   canCreateProject,
   canUserUpdateBacklog,
   canUserCommentOnBacklog,
+  personIdForUser,
 } from '../lib/permissions.js';
+import { notifyLinkedBacklogAssignee, releaseIssueFromBacklog, syncIssueFromBacklog } from '../lib/issueBacklogSync.js';
+import { suggestProjectShortCode } from '../lib/projectShortCode.js';
+import { issueTicketNo } from '../lib/issueTicketNo.js';
 import { reloadStore, persistStore } from '../lib/storeSync.js';
 import { emailForPerson } from '../lib/notifyUser.js';
 import { sendTaskAssignedEmail } from '../lib/mailer.js';
@@ -38,8 +42,40 @@ import {
 } from '../lib/backlogComments.js';
 import { notifyPersonInApp } from '../lib/notifyUser.js';
 import { getVisibleProjectIdSet } from '../lib/projectScope.js';
+import { logProjectActivity } from '../lib/projectActivity.js';
+import { backlogFieldsFromTask, linkedBacklogUpdate } from '../lib/backlogTaskLink.js';
+import {
+  createTaskFromBacklog,
+  isProjectMember,
+  NOT_PROJECT_MEMBER,
+  shouldAutoCreateTask,
+} from '../lib/backlogToTask.js';
+import { resolveHelpdeskSlaPolicy, slaState } from '../lib/sla.js';
+import { normalizeSeverity } from '../lib/issueSla.js';
+
+const LINKED_TASK_COLUMNS = 'id,name,project_id,status,progress_percent,assignee_id,estimated_hours,actual_hours,planned_end_date,actual_start_date';
+
+function parseOptionalAssignee(value) {
+  if (value == null || value === '') return { id: null };
+  const id = Number(value);
+  return Number.isFinite(id) && id > 0 ? { id } : { error: 'Invalid assignee' };
+}
 
 export const backlogsRouter = Router();
+
+function issueSlaFields(issue, policy) {
+  if (!issue || !policy) return { issue_status: null, issue_sla_label: null, issue_sla_breached: false };
+  const sla = slaState(
+    { ...issue, severity: normalizeSeverity(issue.severity, issue.priority || 'medium') },
+    Date.now(),
+    policy,
+  );
+  return {
+    issue_status: issue.status || null,
+    issue_sla_label: sla.sla_label || null,
+    issue_sla_breached: Boolean(sla.sla_breached),
+  };
+}
 
 async function enrichBacklog(item, preloaded = null) {
   const ctx = preloaded || {
@@ -53,20 +89,23 @@ async function enrichBacklog(item, preloaded = null) {
     phases: await store.listProjectPhases(item.project_id ?? undefined),
     workPackages: await store.listWorkPackages(item.project_id ?? undefined),
     users: await store.listUsers(),
+    slaPolicy: item.issue_id ? resolveHelpdeskSlaPolicy((await store.getSettings().catch(() => null)) || {}) : null,
     commentCountByBacklog: new Map(),
   };
   const project = ctx.projects.find((p) => Number(p.id) === Number(item.project_id));
   const client = item.client_id
     ? ctx.clients.find((c) => Number(c.id) === Number(item.client_id))
     : null;
-  const assignee = item.assignee_person_id
-    ? ctx.people.find((p) => Number(p.id) === Number(item.assignee_person_id))
-    : null;
   const issue = item.issue_id
     ? ctx.issues.find((i) => Number(i.id) === Number(item.issue_id))
     : null;
   const task = item.task_id
     ? ctx.tasks.find((t) => Number(t.id) === Number(item.task_id))
+    : null;
+  const owned = task ? backlogFieldsFromTask(item, task) : null;
+  const assigneeId = owned ? owned.assignee_person_id : item.assignee_person_id;
+  const assignee = assigneeId
+    ? ctx.people.find((p) => Number(p.id) === Number(assigneeId))
     : null;
   const phase = item.phase_id
     ? ctx.phases.find((ph) => Number(ph.id) === Number(item.phase_id))
@@ -83,15 +122,25 @@ async function enrichBacklog(item, preloaded = null) {
 
   return {
     ...item,
+    ...(owned ? {
+      assignee_person_id: owned.assignee_person_id,
+      estimated_hours: owned.estimated_hours,
+      actual_hours: owned.actual_hours,
+    } : {}),
+    task_id: item.task_id && !task && !ctx.tasksUnavailable ? null : (item.task_id ?? null),
     status: normalizeBacklogStatus(item.status),
     project_name: project?.name ?? null,
     client_name: client?.name ?? null,
     assignee_name: assignee?.name ?? null,
     created_by_name: creator?.name ?? null,
-    issue_ticket_no: issue?.ticket_no ?? null,
+    issue_ticket_no: issueTicketNo(issue),
+    ...issueSlaFields(issue, ctx.slaPolicy),
     issue_id: item.issue_id ?? issue?.id ?? null,
     issue_external_ticket_ref: issue?.external_ticket_ref ?? item.external_ticket_ref ?? null,
     task_name: task?.name ?? null,
+    task_status: task ? normalizeTaskStatus(task) : null,
+    task_progress: task ? Number(task.progress_percent) || 0 : null,
+    task_due_date: task?.planned_end_date ?? null,
     phase_name: phase?.name ?? null,
     work_package_name: wp?.name ?? null,
     work_package_classification: wp?.classification ?? null,
@@ -151,10 +200,12 @@ async function loadBacklogListContext(projectId = null, backlogRows = []) {
   ];
 
   const taskFilters = Number.isFinite(projectId)
-    ? { project_id: projectId, columns: 'id,name' }
-    : { columns: 'id,name,project_id' };
+    ? { project_id: projectId, columns: LINKED_TASK_COLUMNS }
+    : { columns: LINKED_TASK_COLUMNS };
+  let tasksUnavailable = false;
 
-  const [projects, clients, people, issues, tasks, phases, workPackages, users] = await Promise.all([
+  const settingsPromise = issueIds.length ? Promise.resolve(store.getSettings()).catch(() => null) : null;
+  let [projects, clients, people, issues, tasks, phases, workPackages, users] = await Promise.all([
     Number.isFinite(projectId) && typeof store.findProjectById === 'function'
       ? store.findProjectById(projectId, { includeCover: false }).then((p) => (p ? [p] : [])).catch(() => [])
       : store.listProjects().catch(() => []),
@@ -169,14 +220,14 @@ async function loadBacklogListContext(projectId = null, backlogRows = []) {
         ? store.listPeople().then((rows) => rows.filter((p) => assigneeIds.includes(Number(p.id)))).catch(() => [])
         : Promise.resolve([]),
     issueIds.length && typeof store.listIssuesByIds === 'function'
-      ? store.listIssuesByIds(issueIds).catch(() => [])
+      ? store.listIssuesByIds(issueIds, { columns: '*' }).catch(() => [])
       : issueIds.length
         ? store.listIssues().then((rows) => rows.filter((i) => issueIds.includes(Number(i.id)))).catch(() => [])
         : Promise.resolve([]),
     taskIds.length
       ? store.listProjectTasks(taskFilters)
           .then((rows) => rows.filter((t) => taskIds.includes(Number(t.id))))
-          .catch(() => [])
+          .catch(() => { tasksUnavailable = true; return []; })
       : Promise.resolve([]),
     phaseIds.length
       ? store.listProjectPhases(
@@ -200,7 +251,17 @@ async function loadBacklogListContext(projectId = null, backlogRows = []) {
         ? store.listUsers().then((rows) => rows.filter((u) => creatorIds.includes(Number(u.id)))).catch(() => [])
         : Promise.resolve([]),
   ]);
+  const missingPeople = [...new Set(tasks.map((t) => Number(t.assignee_id)))]
+    .filter((pid) => pid > 0 && !assigneeIds.includes(pid));
+  if (missingPeople.length) {
+    const extra = typeof store.listPeopleByIds === 'function'
+      ? await store.listPeopleByIds(missingPeople).catch(() => [])
+      : (await store.listPeople().catch(() => [])).filter((p) => missingPeople.includes(Number(p.id)));
+    people = [...people, ...extra];
+  }
   return {
+    tasksUnavailable,
+    slaPolicy: settingsPromise ? resolveHelpdeskSlaPolicy((await settingsPromise) || {}) : null,
     projects,
     clients,
     people,
@@ -225,7 +286,11 @@ backlogsRouter.get('/', async (req, res) => {
     if (Number.isFinite(workPackageId)) filters.work_package_id = workPackageId;
     let backlogs = await store.listBacklogs(filters);
     const visible = await getVisibleProjectIdSet(store, req.user);
-    if (visible) backlogs = backlogs.filter((b) => visible.has(Number(b.project_id)));
+    if (visible) {
+      const myPersonId = personIdForUser(req.user, await store.listPeople());
+      backlogs = backlogs.filter((b) => visible.has(Number(b.project_id))
+        || (myPersonId != null && Number(b.assignee_person_id) === Number(myPersonId)));
+    }
     if (status && status !== 'all') backlogs = backlogs.filter((b) => b.status === status);
     if (itemType && itemType !== 'all') backlogs = backlogs.filter((b) => b.item_type === itemType);
     if (source && source !== 'all') backlogs = backlogs.filter((b) => b.source === source);
@@ -238,6 +303,9 @@ backlogsRouter.get('/', async (req, res) => {
     // Skip per-row comment fetches on list views — keep workspace opens fast.
     ctx.commentCountByBacklog = new Map(backlogs.map((b) => [Number(b.id), 0]));
     let list = await Promise.all(backlogs.map((b) => enrichBacklog(b, ctx)));
+    if (visible) {
+      list = list.map((b) => (visible.has(Number(b.project_id)) ? b : { ...b, project_accessible: false }));
+    }
     list.sort((a, b) => new Date(b.updated_at || b.created_at) - new Date(a.updated_at || a.created_at));
     res.json(list);
   } catch (e) {
@@ -271,10 +339,17 @@ async function enrichComment(comment) {
   };
 }
 
+async function canViewBacklog(user, item) {
+  const visible = await getVisibleProjectIdSet(store, user);
+  if (visible == null || visible.has(Number(item.project_id))) return true;
+  const pid = user?.person_id ?? personIdForUser(user, await store.listPeople());
+  return pid != null && Number(item.assignee_person_id) === Number(pid);
+}
+
 backlogsRouter.get('/:id/comments', async (req, res) => {
   const backlogs = await store.listBacklogs();
   const item = backlogs.find((b) => b.id === +req.params.id);
-  if (!item) return res.status(404).json({ error: 'Backlog item not found' });
+  if (!item || !(await canViewBacklog(req.user, item))) return res.status(404).json({ error: 'Backlog item not found' });
   const comments = await store.listBacklogComments(item.id);
   res.json(await Promise.all(comments.map(enrichComment)));
 });
@@ -320,7 +395,7 @@ backlogsRouter.post('/:id/comments', async (req, res) => {
 backlogsRouter.get('/:id', async (req, res) => {
   const backlogs = await store.listBacklogs();
   const item = backlogs.find((b) => b.id === +req.params.id);
-  if (!item) return res.status(404).json({ error: 'Backlog item not found' });
+  if (!item || !(await canViewBacklog(req.user, item))) return res.status(404).json({ error: 'Backlog item not found' });
   res.json(await enrichBacklog(item));
 });
 
@@ -333,12 +408,9 @@ backlogsRouter.post('/', async (req, res) => {
     if (!body.project_id || !body.title) {
       return res.status(400).json({ error: 'project_id and title are required' });
     }
-    const assigneePersonId = body.assignee_person_id != null && body.assignee_person_id !== ''
-      ? +body.assignee_person_id
-      : null;
-    if (!Number.isFinite(assigneePersonId) || assigneePersonId <= 0) {
-      return res.status(400).json({ error: 'assignee_person_id is required' });
-    }
+    const assigneeInput = parseOptionalAssignee(body.assignee_person_id);
+    if (assigneeInput.error) return res.status(400).json({ error: assigneeInput.error });
+    const assigneePersonId = assigneeInput.id;
 
     const projectId = +body.project_id;
     const settings = await store.getSettings().catch(() => null);
@@ -356,6 +428,7 @@ backlogsRouter.post('/', async (req, res) => {
           const clients = await store.getClientsForProject(projectId);
           projectShortCode = String(clients?.[0]?.short_code || '').trim() || null;
         }
+        if (!projectShortCode && project?.name) projectShortCode = suggestProjectShortCode(project.name) || null;
       } catch (e) {
         console.warn('backlog ref project short code:', e?.message || e);
       }
@@ -447,10 +520,22 @@ backlogsRouter.put('/:id', async (req, res) => {
     return res.status(403).json({ error: 'You do not have permission to update this backlog item' });
   }
   const isPmo = canCreateProject(req.user);
-  const body = req.body || {};
+  let body = req.body || {};
   const patch = {};
   const previousStatus = normalizeBacklogStatus(cur.status);
   const previousAssignee = cur.assignee_person_id;
+  if (!isPmo && previousStatus === 'closed') {
+    return res.status(403).json({ error: 'This backlog item is closed. Ask PMO to reopen it.' });
+  }
+
+  const linkedTask = cur.task_id ? await store.findProjectTaskById(cur.task_id) : null;
+  if (linkedTask) {
+    const verdict = linkedBacklogUpdate(cur, linkedTask, body, { isPmo });
+    if (verdict.error) return res.status(isPmo ? 400 : 403).json({ error: verdict.error });
+    body = { ...body };
+    for (const key of ['assignee_person_id', 'estimated_hours', 'actual_hours', 'effort_days', 'status']) delete body[key];
+    if (verdict.status) body.status = verdict.status;
+  }
 
   if (isPmo) {
     if (body.title != null) patch.title = String(body.title).trim();
@@ -459,18 +544,25 @@ backlogsRouter.put('/:id', async (req, res) => {
       const nextType = BACKLOG_TYPE_SET.has(body.item_type)
         ? body.item_type
         : normalizeBacklogType(body.item_type);
-      if (BACKLOG_TYPE_SET.has(nextType)) patch.item_type = nextType;
+      if (BACKLOG_TYPE_SET.has(nextType)) {
+        patch.item_type = nextType;
+        if (nextType === 'cr' && !cur.approval_status) patch.approval_status = linkedTask ? 'approved' : 'pending';
+      }
     }
     if (body.source != null && BACKLOG_SOURCE_SET.has(body.source)) patch.source = body.source;
     if (body.priority != null && BACKLOG_PRIORITY_SET.has(body.priority)) patch.priority = body.priority;
     if (body.assignee_person_id !== undefined) {
-      const nextAssignee = body.assignee_person_id != null && body.assignee_person_id !== ''
-        ? +body.assignee_person_id
-        : null;
-      if (!Number.isFinite(nextAssignee) || nextAssignee <= 0) {
-        return res.status(400).json({ error: 'assignee_person_id is required' });
+      const nextAssignee = parseOptionalAssignee(body.assignee_person_id);
+      if (nextAssignee.error) return res.status(400).json({ error: nextAssignee.error });
+      if (nextAssignee.id != null && !people.some((p) => Number(p.id) === nextAssignee.id)) {
+        return res.status(400).json({ error: 'Invalid assignee' });
       }
-      patch.assignee_person_id = nextAssignee;
+      if (cur.issue_id && nextAssignee.id != null
+        && nextAssignee.id !== Number(previousAssignee || 0)
+        && !(await isProjectMember(store, cur.project_id, nextAssignee.id))) {
+        return res.status(400).json({ error: NOT_PROJECT_MEMBER });
+      }
+      patch.assignee_person_id = nextAssignee.id;
     }
     if (body.effort_days !== undefined) {
       patch.effort_days = body.effort_days != null && body.effort_days !== '' ? +body.effort_days : null;
@@ -483,6 +575,12 @@ backlogsRouter.put('/:id', async (req, res) => {
     }
     if (body.work_package_id !== undefined) {
       patch.work_package_id = body.work_package_id != null && body.work_package_id !== '' ? +body.work_package_id : null;
+      if (patch.work_package_id != null && patch.work_package_id !== Number(cur.work_package_id || 0)) {
+        const wp = await store.findWorkPackageById(patch.work_package_id);
+        if (!wp || Number(wp.project_id) !== Number(cur.project_id)) {
+          return res.status(400).json({ error: 'Phase not found in this project' });
+        }
+      }
     }
     if (body.module_code !== undefined) {
       const settings = await store.getSettings().catch(() => null);
@@ -494,7 +592,11 @@ backlogsRouter.put('/:id', async (req, res) => {
       patch.client_id = body.client_id != null && body.client_id !== '' ? +body.client_id : null;
     }
     if (body.external_ticket_ref !== undefined) {
-      patch.external_ticket_ref = body.external_ticket_ref != null ? String(body.external_ticket_ref).trim() || null : null;
+      const nextRef = body.external_ticket_ref != null ? String(body.external_ticket_ref).trim() || null : null;
+      if (cur.issue_id && nextRef !== (cur.external_ticket_ref || null)) {
+        return res.status(400).json({ error: 'Client ticket number is generated by the helpdesk system and cannot be changed' });
+      }
+      patch.external_ticket_ref = nextRef;
     }
     if (body.menu !== undefined) {
       patch.menu = body.menu != null ? String(body.menu).trim() || null : null;
@@ -513,7 +615,19 @@ backlogsRouter.put('/:id', async (req, res) => {
     }
   }
 
-  if (body.status != null && BACKLOG_STATUS_SET.has(body.status)) patch.status = body.status;
+  if (!isPmo && cur.issue_id && normalizeBacklogType(cur.item_type) === 'cr' && cur.approval_status !== 'approved') {
+    return res.status(403).json({ error: 'This change request is waiting for PMO approval.' });
+  }
+
+  if (body.status != null && BACKLOG_STATUS_SET.has(body.status)) {
+    if (!isPmo && body.status !== previousStatus && (body.status === 'closed' || previousStatus === 'closed')) {
+      return res.status(403).json({ error: 'Only PMO can close or reopen a backlog item. Mark it Fixed instead.' });
+    }
+    patch.status = body.status;
+    if (previousStatus === 'closed' && body.status !== 'closed' && cur.approval_status === 'rejected') {
+      Object.assign(patch, { approval_status: 'pending', approved_by_user_id: null, approved_at: null, approval_note: null });
+    }
+  }
   if (body.actual_hours !== undefined) {
     patch.actual_hours = parseHoursInput(body.actual_hours);
   }
@@ -522,7 +636,12 @@ backlogsRouter.put('/:id', async (req, res) => {
     return res.status(400).json({ error: 'No allowed fields to update' });
   }
 
+  if (cur.task_id && !linkedTask) patch.task_id = null;
   await store.updateBacklog(id, patch);
+  if (linkedTask && patch.work_package_id !== undefined
+    && Number(patch.work_package_id || 0) !== Number(linkedTask.work_package_id || 0)) {
+    await store.updateProjectTask(linkedTask.id, { work_package_id: patch.work_package_id });
+  }
   if (patch.issue_id) {
     await syncIssueBacklogLink(store, patch.issue_id, id);
   } else if (patch.external_ticket_ref !== undefined) {
@@ -532,11 +651,24 @@ backlogsRouter.put('/:id', async (req, res) => {
   const backlogsAfter = await store.listBacklogs();
   const updated = await enrichBacklog(backlogsAfter.find((b) => b.id === id));
 
-  if (patch.status && normalizeBacklogStatus(patch.status) !== previousStatus) {
-    await notifyBacklogStatusChanged(store, updated, {
-      actorUser: req.user,
-      previousStatus,
-    });
+  const statusChanged = Boolean(patch.status && normalizeBacklogStatus(patch.status) !== previousStatus);
+  const assigneeChanged = patch.assignee_person_id !== undefined
+    && Number(patch.assignee_person_id || 0) !== Number(previousAssignee || 0);
+  const synced = await syncIssueFromBacklog(store, updated, {
+    actorUser: req.user,
+    statusChanged,
+    assigneeChanged,
+    reopenClosed: previousStatus === 'closed',
+    closeWithBacklog: isPmo,
+  });
+
+  if (statusChanged) {
+    if (!synced.notifiedLeaders.has(Number(updated.created_by_user_id))) {
+      await notifyBacklogStatusChanged(store, updated, {
+        actorUser: req.user,
+        previousStatus,
+      });
+    }
     await store.appendAuditLog(req.user, {
       action: 'status',
       target_type: 'backlog',
@@ -545,13 +677,17 @@ backlogsRouter.put('/:id', async (req, res) => {
     });
   }
 
-  if (patch.assignee_person_id !== undefined && patch.assignee_person_id !== previousAssignee && patch.assignee_person_id) {
-    await notifyBacklogAssigned(store, updated, { actorUser: req.user, isNew: false });
+  if (assigneeChanged && updated.assignee_person_id) {
+    if (synced.issue) {
+      await notifyLinkedBacklogAssignee(store, updated, synced.issue, { actorUser: req.user });
+    } else {
+      await notifyBacklogAssigned(store, updated, { actorUser: req.user, isNew: false });
+    }
   }
 
   if (!(await persistStore(res))) return;
 
-  res.json(updated);
+  res.json(synced.status ? await enrichBacklog(await store.findBacklogById(id)) : updated);
 });
 
 backlogsRouter.post('/:id/approve', async (req, res) => {
@@ -566,19 +702,73 @@ backlogsRouter.post('/:id/approve', async (req, res) => {
     if (!['approved', 'rejected'].includes(decision)) {
       return res.status(400).json({ error: 'decision must be approved or rejected' });
     }
+    if (normalizeBacklogType(item.item_type) !== 'cr') {
+      return res.status(400).json({ error: 'Only change requests need approval' });
+    }
+    if (item.task_id && await store.findProjectTaskById(item.task_id)) {
+      return res.status(400).json({ error: 'This change request already has a task' });
+    }
+    if (normalizeBacklogStatus(item.status) === 'closed') {
+      return res.status(400).json({ error: 'Reopen this change request before deciding on it' });
+    }
+    const note = req.body?.note != null ? String(req.body.note).trim() || null : null;
     await store.updateBacklog(id, {
       approval_status: decision,
       approved_by_user_id: req.user.id,
       approved_at: new Date().toISOString(),
-      approval_note: req.body?.note != null ? String(req.body.note).trim() : null,
+      approval_note: note,
+      ...(decision === 'rejected' ? { status: 'closed' } : {}),
     });
-    const updated = await store.findBacklogById(id);
-    await store.addProjectActivity?.({
-      project_id: item.project_id,
-      actor_name: req.user.name,
-      summary: `CR ${item.ref_no} ${decision}`,
-    });
-    res.json(updated);
+    let updated = await store.findBacklogById(id);
+    await logProjectActivity(store, item.project_id, req.user, `CR ${item.ref_no} ${decision}`);
+    if (decision === 'rejected') {
+      await syncIssueFromBacklog(store, updated, {
+        actorUser: req.user,
+        statusChanged: true,
+        reason: `Change request ${updated.ref_no} was rejected${note ? `: ${note}` : ''}`,
+      });
+      if (updated.assignee_person_id) {
+        await notifyPersonInApp(updated.assignee_person_id, {
+          type: 'backlog_status',
+          title: `CR rejected: ${updated.ref_no}`,
+          body: updated.title,
+          link: `/projects/${updated.project_id}?tab=backlog&backlog=${id}`,
+          entity_type: 'backlog',
+          entity_id: id,
+        });
+      }
+    }
+    if (decision === 'approved' && shouldAutoCreateTask(updated)) {
+      const assigneeId = updated.assignee_person_id != null
+        && await isProjectMember(store, updated.project_id, updated.assignee_person_id)
+        ? Number(updated.assignee_person_id)
+        : null;
+      const { task, backlog } = await createTaskFromBacklog(store, updated, {
+        assigneeId,
+        actualHours: updated.actual_hours ?? null,
+      });
+      updated = backlog;
+      await copyAttachments(store, 'backlog', id, 'task', task.id)
+        .catch((e) => console.warn('CR task attachments:', e?.message || e));
+      await logProjectActivity(store, updated.project_id, req.user, `Created task for approved CR ${updated.ref_no}`);
+      const synced = await syncIssueFromBacklog(store, updated, {
+        actorUser: req.user,
+        statusChanged: true,
+        assigneeChanged: true,
+      });
+      if (assigneeId && synced.issue) {
+        const project = await store.findProjectById(updated.project_id, { includeCover: false }).catch(() => null);
+        await notifyLinkedBacklogAssignee(store, { ...updated, project_name: project?.name }, synced.issue, {
+          actorUser: req.user,
+          approved: true,
+        });
+      }
+    }
+    await store.persistToSupabase().catch((e) => console.warn('CR approve persist:', e?.message || e));
+    const ctx = await loadBacklogListContext(Number(updated.project_id), [updated]);
+    ctx.commentCountByBacklog = new Map([[id, 0]]);
+    const { comment_count: _count, ...enriched } = await enrichBacklog(updated, ctx);
+    res.json(enriched);
   } catch (e) {
     res.status(500).json({ error: e?.message || 'Failed to approve backlog item' });
   }
@@ -590,11 +780,17 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
       return res.status(403).json({ error: 'Only PMO can promote backlog to task' });
     }
     const id = +req.params.id;
-    const item = typeof store.findBacklogById === 'function'
+    let item = typeof store.findBacklogById === 'function'
       ? await store.findBacklogById(id)
       : (await store.listBacklogs()).find((b) => Number(b.id) === id) || null;
     if (!item) return res.status(404).json({ error: 'Backlog item not found' });
-    if (item.task_id) return res.status(400).json({ error: 'Backlog item already linked to a task' });
+    if (item.task_id) {
+      if (await store.findProjectTaskById(item.task_id)) {
+        return res.status(400).json({ error: 'Backlog item already linked to a task' });
+      }
+      await store.updateBacklog(id, { task_id: null });
+      item = { ...item, task_id: null };
+    }
     if (!canPromoteBacklogToTask(item)) {
       return res.status(400).json({ error: 'Closed backlog items cannot be promoted to a task' });
     }
@@ -603,8 +799,8 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
       return res.status(400).json({ error: 'Change requests must be approved before promoting to a task' });
     }
 
-    const assigneeId = req.body?.assignee_id != null && req.body.assignee_id !== ''
-      ? +req.body.assignee_id
+    const assigneeId = req.body?.assignee_id !== undefined
+      ? (req.body.assignee_id != null && req.body.assignee_id !== '' ? +req.body.assignee_id : null)
       : (item.assignee_person_id != null ? +item.assignee_person_id : null);
 
     let person = null;
@@ -614,70 +810,23 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
         : (await store.listPeople()).filter((p) => Number(p.id) === assigneeId);
       person = people.find((p) => Number(p.id) === assigneeId) || null;
       if (!person) return res.status(400).json({ error: 'Invalid assignee' });
+      if (item.issue_id && !(await isProjectMember(store, item.project_id, assigneeId))) {
+        return res.status(400).json({ error: NOT_PROJECT_MEMBER });
+      }
     }
 
-    const estimatedHours = item.estimated_hours ?? (item.effort_days != null ? item.effort_days * 8 : null);
+    const estimatedHours = req.body?.estimated_hours !== undefined
+      ? parseHoursInput(req.body.estimated_hours)
+      : (item.estimated_hours ?? (item.effort_days != null ? item.effort_days * 8 : null));
     const actualHours = item.actual_hours ?? null;
-    const { buildPromotedTaskFields } = await import('../lib/backlogPromoteFields.js');
-    const taskFields = buildPromotedTaskFields(item, {
-      assigneeId: assigneeId ?? null,
-      estimatedHours,
-      actualHours,
-    });
-
-    // Local/dev (ALLOW_LOCAL_STORE=1): always use the in-memory store path.
-    // Production: prefer a short TX when pool is healthy; never wait long — pooler URLs often hang.
-    const preferLocalStore = process.env.ALLOW_LOCAL_STORE === '1';
-    let taskRow = null;
-    if (!preferLocalStore) {
-      try {
-        const { promoteBacklogToTaskTx } = await import('../lib/backlogPromoteTaskTx.js');
-        const txResult = await Promise.race([
-          promoteBacklogToTaskTx(id, {
-            assigneeId: assigneeId ?? null,
-            estimatedHours,
-            actualHours,
-          }),
-          new Promise((resolve) => setTimeout(() => resolve(null), 3500)),
-        ]);
-        if (txResult?.task?.id) taskRow = txResult.task;
-      } catch (e) {
-        if (/already linked|cannot be promoted|not found/i.test(String(e?.message || ''))) {
-          return res.status(400).json({ error: e.message });
-        }
-        console.warn('promoteBacklogToTaskTx:', e?.message || e);
-      }
+    let created;
+    try {
+      created = await createTaskFromBacklog(store, item, { assigneeId, estimatedHours, actualHours });
+    } catch (err) {
+      if (err.status === 400) return res.status(400).json({ error: err.message });
+      throw err;
     }
-
-    if (!taskRow) {
-      // Re-read in case a timed-out TX still committed (DB mode only).
-      const refreshed = typeof store.findBacklogById === 'function'
-        ? await store.findBacklogById(id)
-        : item;
-      if (refreshed?.task_id) {
-        const found = typeof store.findProjectTaskById === 'function'
-          ? await store.findProjectTaskById(refreshed.task_id)
-          : (await store.listProjectTasks({ project_id: item.project_id }))
-            .find((t) => Number(t.id) === Number(refreshed.task_id));
-        taskRow = found || { id: refreshed.task_id, ...taskFields };
-      } else {
-        const taskId = await store.addProjectTask(taskFields);
-        if (taskId == null || !Number.isFinite(Number(taskId))) {
-          return res.status(500).json({ error: 'Failed to create task from backlog' });
-        }
-        await store.updateBacklog(id, { status: 'in_progress', task_id: taskId });
-        const created = typeof store.findProjectTaskById === 'function'
-          ? await store.findProjectTaskById(taskId)
-          : null;
-        taskRow = created || { id: taskId, ...taskFields };
-      }
-    }
-
-    const backlogRow = {
-      ...item,
-      status: 'in_progress',
-      task_id: taskRow.id,
-    };
+    const { task: taskRow, backlog: backlogRow } = created;
     const projectId = Number(item.project_id);
     const [project, ctx] = await Promise.all([
       typeof store.findProjectById === 'function'
@@ -688,23 +837,30 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
     ctx.commentCountByBacklog = new Map([[id, 0]]);
     // Avoid loading comments on promote response.
     const backlog = await enrichBacklog(backlogRow, ctx);
+    const assigneeChanged = Number(backlog.assignee_person_id || 0) !== Number(item.assignee_person_id || 0);
+    if (backlog.issue_id) {
+      await syncIssueFromBacklog(store, backlog, { actorUser: req.user, statusChanged: true, assigneeChanged });
+    }
 
     // Attachments / notify / email / audit must not block the gateway.
     Promise.resolve()
       .then(async () => {
         await copyAttachments(store, 'backlog', id, 'task', taskRow.id);
+        await logProjectActivity(store, projectId, req.user, `Promoted backlog ${item.ref_no} to task “${item.title}”`);
         await store.appendAuditLog(req.user, {
           action: 'promote',
           target_type: 'backlog',
           target_id: id,
           summary: `Promoted backlog ${item.ref_no} to task #${taskRow.id}`,
         });
-        if (assigneeId && person) {
+        if (assigneeId && person && assigneeChanged) {
           await notifyPersonInApp(assigneeId, {
             type: 'task_assigned',
             title: 'New task from backlog',
             body: `${item.ref_no}: ${item.title}`,
-            link: `/projects/${item.project_id}?tab=tasks`,
+            link: `/projects/${item.project_id}?tab=tasks&task=${taskRow.id}`,
+            entity_type: 'project_task',
+            entity_id: taskRow.id,
           });
           const email = await emailForPerson(person);
           if (email) {
@@ -714,6 +870,7 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
               taskName: item.title,
               projectName: project?.name,
               assignedBy: req.user.name,
+              link: `/projects/${item.project_id}?tab=tasks&task=${taskRow.id}`,
             });
           }
         }
@@ -758,6 +915,18 @@ backlogsRouter.delete('/:id', async (req, res) => {
     const ok = await store.deleteBacklog(id);
     if (!ok) return res.status(404).json({ error: 'Backlog item not found' });
 
+    let removedTaskId = null;
+    if (cur.issue_id) {
+      const task = cur.task_id ? await store.findProjectTaskById(cur.task_id) : null;
+      if (task && normalizeTaskStatus(task) !== 'done') {
+        await store.deleteProjectTask(task.id);
+        removedTaskId = Number(task.id);
+      }
+      await releaseIssueFromBacklog(store, cur, { actorUser: req.user });
+    }
+    await logProjectActivity(store, cur.project_id, req.user,
+      `Deleted backlog ${cur.ref_no}${removedTaskId ? ' and its task' : ''}`);
+
     store.appendAuditLog(req.user, {
       action: 'delete',
       target_type: 'backlog',
@@ -766,7 +935,7 @@ backlogsRouter.delete('/:id', async (req, res) => {
     }).catch((e) => console.warn('backlog delete audit:', e?.message || e));
     store.persistToSupabase().catch((e) => console.warn('backlog delete persist:', e?.message || e));
 
-    res.json({ ok: true, id });
+    res.json({ ok: true, id, removed_task_id: removedTaskId });
   } catch (e) {
     console.error('backlogs DELETE failed', e);
     res.status(500).json({ error: e?.message || 'Failed to delete backlog item' });

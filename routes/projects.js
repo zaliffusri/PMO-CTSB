@@ -1,10 +1,16 @@
 import { Router } from 'express';
 import { store } from '../db/store.js';
+import { releaseIssueFromBacklog } from '../lib/issueBacklogSync.js';
 import { parseClientIds } from '../lib/projectClients.js';
 import {
   PROJECT_CLASSIFICATION_IDS,
   PROJECT_ENGAGEMENT_TYPE_SET,
+  PROJECT_STATUS_SET,
+  projectStatusLabel,
 } from '../lib/projectConstants.js';
+import { logProjectActivity } from '../lib/projectActivity.js';
+import { withPortfolioSignals } from '../lib/projectPortfolio.js';
+import { applyProjectTemplate, findProjectTemplate } from '../lib/projectTemplates.js';
 import { canCreateProject, canDeleteProject } from '../lib/permissions.js';
 import { getVisibleProjectIdSet, canAccessProject } from '../lib/projectScope.js';
 import { requireAdmin } from '../middleware/requireAuth.js';
@@ -27,6 +33,43 @@ function normalizeDeliveryScope(value) {
   if (value == null || !String(value).trim()) return null;
   const id = String(value).trim();
   return DELIVERY_SCOPE_SET.has(id) ? id : null;
+}
+
+function cleanDate(value) {
+  return value ? String(value).slice(0, 10) : null;
+}
+
+function projectDateError(start, end) {
+  for (const d of [start, end]) {
+    if (d && (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))) return 'Invalid project date';
+  }
+  if (start && end && end < start) return 'End date cannot be before the start date';
+  return null;
+}
+
+function cleanContractRef(value) {
+  return String(value || '').trim().slice(0, 120) || null;
+}
+
+function projectChangeSummaries(existing, patch) {
+  const out = [];
+  if (patch.status !== undefined && patch.status !== existing.status) {
+    out.push(patch.status === 'archived'
+      ? 'Archived the project'
+      : `Status: ${projectStatusLabel(existing.status)} → ${projectStatusLabel(patch.status)}`);
+  }
+  const dates = [];
+  if (patch.start_date !== undefined && patch.start_date !== cleanDate(existing.start_date)) {
+    dates.push(`start ${cleanDate(existing.start_date) || '—'} → ${patch.start_date || '—'}`);
+  }
+  if (patch.end_date !== undefined && patch.end_date !== cleanDate(existing.end_date)) {
+    dates.push(`end ${cleanDate(existing.end_date) || '—'} → ${patch.end_date || '—'}`);
+  }
+  if (dates.length) out.push(`Updated project dates: ${dates.join(', ')}`);
+  const edited = ['name', 'description', 'short_code', 'engagement_type', 'classification', 'program_name', 'contract_ref']
+    .filter((k) => patch[k] !== undefined && String(patch[k] ?? '') !== String(existing[k] ?? ''));
+  if (edited.length) out.push(`Updated project details (${edited.map((k) => k.replace(/_/g, ' ')).join(', ')})`);
+  return out;
 }
 
 async function enrichProject(project, extra = {}) {
@@ -53,10 +96,14 @@ projectsRouter.get('/', async (req, res) => {
   const limit = Number.isFinite(rawLimit) ? rawLimit : 500;
   const offset = Number.isFinite(rawOffset) ? rawOffset : 0;
   try {
-    const list = await store.listProjectsEnriched({ limit, offset });
-    const visible = await getVisibleProjectIdSet(store, req.user);
+    const [list, visible] = await Promise.all([
+      store.listProjectsEnriched({ limit, offset }),
+      getVisibleProjectIdSet(store, req.user),
+    ]);
     const rows = Array.isArray(list) ? list : [];
-    res.json(visible == null ? rows : rows.filter((p) => visible.has(Number(p.id))));
+    const scoped = visible == null ? rows : rows.filter((p) => visible.has(Number(p.id)));
+    if (req.query.portfolio === '1') return res.json(await withPortfolioSignals(store, scoped));
+    res.json(scoped);
   } catch (e) {
     console.error('projects GET failed', e);
     res.status(500).json({ error: e.message || 'Failed to load projects' });
@@ -165,10 +212,17 @@ projectsRouter.post('/', validateBody(createProjectSchema), async (req, res) => 
   if (engagement_type != null && String(engagement_type).trim() && !normalizedEngagementType) {
     return res.status(400).json({ error: 'Invalid engagement type' });
   }
-  const normalizedClassification = normalizeDeliveryScope(classification);
+  let normalizedClassification = normalizeDeliveryScope(classification);
   if (classification != null && String(classification).trim() && !normalizedClassification) {
     return res.status(400).json({ error: 'Invalid delivery scope value' });
   }
+  if (status && !PROJECT_STATUS_SET.has(status)) return res.status(400).json({ error: 'Invalid project status' });
+  const dateErr = projectDateError(cleanDate(start_date), cleanDate(end_date));
+  if (dateErr) return res.status(400).json({ error: dateErr });
+  const template = req.body.template_id ? findProjectTemplate(req.body.template_id) : null;
+  if (req.body.template_id && !template) return res.status(400).json({ error: 'Unknown project template' });
+  if (template && !normalizedClassification) normalizedClassification = template.classification;
+  const contractRef = cleanContractRef(req.body.contract_ref);
   let id;
   try {
     id = await store.addProject({
@@ -181,6 +235,7 @@ projectsRouter.post('/', validateBody(createProjectSchema), async (req, res) => 
       engagement_type: normalizedEngagementType,
       classification: normalizedClassification,
       program_name: program_name ? String(program_name).trim() : null,
+      ...(contractRef ? { contract_ref: contractRef } : {}),
       client_ids: clientIds ?? [],
     });
   } catch (e) {
@@ -201,6 +256,18 @@ projectsRouter.post('/', validateBody(createProjectSchema), async (req, res) => 
   }).catch((e) => console.warn('audit:', e?.message || e));
   store.persistProjectById(id).catch((e) => console.warn('persist project:', e?.message || e));
   store.persistToSupabase().catch((e) => console.warn('persist full:', e?.message || e));
+
+  let templateWarning = null;
+  if (template) {
+    try {
+      await applyProjectTemplate(store, id, template, { start_date, end_date });
+    } catch (e) {
+      console.warn('project template:', e?.message || e);
+      templateWarning = 'Project created, but the template could not be fully applied.';
+    }
+  }
+  await logProjectActivity(store, id, req.user,
+    template ? `Created the project from the ${template.label} template` : 'Created the project');
 
   try {
     let project = typeof store.findProjectById === 'function'
@@ -226,7 +293,7 @@ projectsRouter.post('/', validateBody(createProjectSchema), async (req, res) => 
         classification: project.classification ?? normalizedClassification,
       };
     }
-    return res.status(201).json(await enrichProject(project));
+    return res.status(201).json(await enrichProject(project, templateWarning ? { template_warning: templateWarning } : {}));
   } catch (e) {
     console.error('projects POST enrich failed', e);
     // Create already succeeded — return minimal payload rather than 5xx/timeout.
@@ -284,6 +351,8 @@ projectsRouter.post('/:id/eot', asyncHandler(async (req, res) => {
     summary: `Recorded EOT for "${existing.name}" → ${result.patch.end_date} (+${result.entry.days_added ?? '?'} days)`,
   });
   store.persistToSupabase().catch((e) => console.warn('persist:', e?.message || e));
+  await logProjectActivity(store, id, req.user,
+    `Recorded EOT to ${result.patch.end_date} (+${result.entry.days_added ?? '?'} days): ${result.entry.reason}`);
 
   let project = typeof store.findProjectById === 'function'
     ? await store.findProjectById(id, { includeCover: false })
@@ -302,6 +371,9 @@ projectsRouter.post('/:id/eot', asyncHandler(async (req, res) => {
 }));
 
 projectsRouter.put('/:id', asyncHandler(async (req, res) => {
+  if (!canCreateProject(req.user)) {
+    return res.status(403).json({ error: 'Only PMO officers can edit projects' });
+  }
   try {
     const { name, description, status, start_date, end_date, classification, engagement_type, short_code } = req.body || {};
     const id = +req.params.id;
@@ -345,9 +417,24 @@ projectsRouter.put('/:id', asyncHandler(async (req, res) => {
     const patch = {};
     if (name !== undefined) patch.name = (name || '').trim() || existing.name;
     if (description !== undefined) patch.description = description;
-    if (status !== undefined) patch.status = status;
-    if (start_date !== undefined) patch.start_date = start_date;
-    if (end_date !== undefined) patch.end_date = end_date;
+    if (status !== undefined) {
+      if (!PROJECT_STATUS_SET.has(status)) return res.status(400).json({ error: 'Invalid project status' });
+      patch.status = status;
+    }
+    if (start_date !== undefined) patch.start_date = cleanDate(start_date);
+    if (end_date !== undefined) patch.end_date = cleanDate(end_date);
+    if (start_date !== undefined || end_date !== undefined) {
+      const dateErr = projectDateError(
+        patch.start_date !== undefined ? patch.start_date : cleanDate(existing.start_date),
+        patch.end_date !== undefined ? patch.end_date : cleanDate(existing.end_date),
+      );
+      if (dateErr) return res.status(400).json({ error: dateErr });
+    }
+    // Before any EOT, a corrected end date is the new baseline.
+    if (patch.end_date !== undefined && !parseEotLog(existing.eot_log).length) {
+      patch.baseline_end_date = patch.end_date;
+    }
+    if (req.body?.contract_ref !== undefined) patch.contract_ref = cleanContractRef(req.body.contract_ref);
     if (engagement_type !== undefined) patch.engagement_type = nextEngagementType;
     if (classification !== undefined) patch.classification = nextClassification;
     if (short_code !== undefined) patch.short_code = nextShortCode;
@@ -366,6 +453,9 @@ projectsRouter.put('/:id', asyncHandler(async (req, res) => {
       target_id: id,
       summary: `Updated project "${updatedName}"`,
     });
+    for (const summary of projectChangeSummaries(existing, patch)) {
+      await logProjectActivity(store, id, req.user, summary);
+    }
 
     // Writes are already durable in DB mode; never block the response on a full snapshot sync.
     store.persistToSupabase().catch((e) => console.warn('persist:', e?.message || e));
@@ -379,6 +469,7 @@ projectsRouter.put('/:id', asyncHandler(async (req, res) => {
     if (patch.engagement_type !== undefined) project = { ...project, engagement_type: patch.engagement_type };
     if (patch.classification !== undefined) project = { ...project, classification: patch.classification };
     if (patch.short_code !== undefined) project = { ...project, short_code: patch.short_code };
+    if (patch.contract_ref !== undefined) project = { ...project, contract_ref: patch.contract_ref };
     res.json(await enrichProject(project));
   } catch (e) {
     console.error('projects PUT/:id failed', e);
@@ -406,6 +497,9 @@ projectsRouter.delete('/:id', requireAdmin, async (req, res) => {
   const existing = projects.find((p) => Number(p.id) === id);
   if (!existing) return res.status(404).json({ error: 'Project not found' });
 
+  const linkedBacklogs = (await store.listBacklogs({ project_id: id }).catch(() => []))
+    .filter((b) => b.issue_id);
+
   // Durable DB delete first so other serverless instances cannot re-upsert this project.
   try {
     await store.purgeProjectFromSupabase(id);
@@ -415,6 +509,12 @@ projectsRouter.delete('/:id', requireAdmin, async (req, res) => {
   }
 
   await store.deleteProject(id, { skipSave: true });
+  for (const b of linkedBacklogs) {
+    await releaseIssueFromBacklog(store, b, {
+      actorUser: req.user,
+      reason: `Returned to Helpdesk after project ${existing.name} was deleted`,
+    }).catch((e) => console.warn('project delete issue release:', e?.message || e));
+  }
   await store.appendAuditLog(req.user, {
     action: 'delete',
     target_type: 'project',

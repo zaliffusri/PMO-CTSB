@@ -19,6 +19,7 @@ const MAX_PROJECTS_LIMIT = 2000;
 
 /** Prefer richer columns; fall back when production schema is behind migrations. */
 const PROJECT_LITE_COLUMN_CANDIDATES = [
+  'id,name,short_code,description,classification,engagement_type,program_name,contract_ref,status,start_date,end_date,baseline_end_date,eot_log,tags,created_at',
   'id,name,short_code,description,classification,engagement_type,program_name,status,start_date,end_date,baseline_end_date,eot_log,tags,created_at',
   'id,name,short_code,description,classification,engagement_type,status,start_date,end_date,baseline_end_date,eot_log,tags,created_at',
   'id,name,short_code,description,classification,engagement_type,status,start_date,end_date,tags,created_at',
@@ -59,6 +60,8 @@ async function ensureProjectsOptionalColumns() {
         alter table public.projects add column if not exists short_code text;
         alter table public.projects add column if not exists baseline_end_date date;
         alter table public.projects add column if not exists eot_log jsonb not null default '[]'::jsonb;
+        alter table public.projects add column if not exists program_name text;
+        alter table public.projects add column if not exists contract_ref text;
       `);
       try {
         await client.query("NOTIFY pgrst, 'reload schema'");
@@ -260,7 +263,7 @@ export function createProjectsRepository(ctx, getStore) {
       try {
         ({ data: projects, error } = await sb
           .from('projects')
-          .select('id,name,short_code,description,classification,engagement_type,status,start_date,end_date,tags,created_at')
+          .select(PROJECT_LITE_COLUMN_CANDIDATES[0])
           .order('created_at', { ascending: false })
           .order('id', { ascending: false })
           .range(off, off + lim - 1));
@@ -386,7 +389,16 @@ export function createProjectsRepository(ctx, getStore) {
       try {
         saved = await dbInsert('projects', payload);
       } catch (e) {
-        if (isMissingColumnError(e) && /short_code/i.test(String(e?.message || e || ''))) {
+        if (isMissingColumnError(e) && payload.contract_ref !== undefined && /contract_ref/i.test(String(e?.message || e || ''))) {
+          const ensured = await Promise.race([
+            ensureProjectsOptionalColumns(),
+            new Promise((resolve) => setTimeout(() => resolve(false), 4500)),
+          ]);
+          if (!ensured) {
+            throw new Error('Cannot save contract reference: database column is missing. Run migration `20261228060000_project_workspace_improvements.sql`.');
+          }
+          saved = await dbInsert('projects', payload);
+        } else if (isMissingColumnError(e) && /short_code/i.test(String(e?.message || e || ''))) {
           const ensured = await Promise.race([
             ensureProjectsOptionalColumns(),
             new Promise((resolve) => setTimeout(() => resolve(false), 4500)),
@@ -490,6 +502,7 @@ export function createProjectsRepository(ctx, getStore) {
         'classification',
         'engagement_type',
         'program_name',
+        'contract_ref',
       ]) {
         if (patch[key] !== undefined) forDb[key] = patch[key];
       }
@@ -501,7 +514,7 @@ export function createProjectsRepository(ctx, getStore) {
         // Never silently drop engagement_type / classification when the user sent them.
         let pending = { ...forDb };
         const softDropKeys = ['tags'];
-        const identityKeys = ['engagement_type', 'classification', 'short_code', 'baseline_end_date', 'eot_log'];
+        const identityKeys = ['engagement_type', 'classification', 'short_code', 'baseline_end_date', 'eot_log', 'contract_ref'];
         let ensuredSchema = false;
         for (let attempt = 0; attempt < 6; attempt += 1) {
           try {
@@ -525,6 +538,9 @@ export function createProjectsRepository(ctx, getStore) {
             const namedKey = [...identityKeys, ...softDropKeys].find(
               (key) => pending[key] !== undefined && msg.includes(key),
             );
+            if (namedKey === 'contract_ref') {
+              throw new Error('Cannot save contract reference: database column is missing. Run migration `20261228060000_project_workspace_improvements.sql`.');
+            }
             if (namedKey && identityKeys.includes(namedKey)) {
               const label =
                 namedKey === 'engagement_type'
@@ -627,6 +643,12 @@ export function createProjectsRepository(ctx, getStore) {
         if (data.project_phases) {
           data.project_phases = data.project_phases.filter((p) => Number(p.project_id) !== pid);
         }
+        for (const key of ['raid_items', 'project_activity']) {
+          if (data[key]) data[key] = data[key].filter((r) => Number(r.project_id) !== pid);
+        }
+        if (data.task_comments) {
+          data.task_comments = data.task_comments.filter((c) => !removedTaskIds.has(Number(c.task_id)));
+        }
         if (data.work_packages) {
           data.work_packages = data.work_packages.filter((w) => Number(w.project_id) !== pid);
         }
@@ -652,7 +674,7 @@ export function createProjectsRepository(ctx, getStore) {
             if (type === 'project' && eid === pid) return false;
             if ((type === 'project_task' || type === 'task') && removedTaskIds.has(eid)) return false;
             if (type === 'backlog' && removedBacklogIds.has(eid)) return false;
-            if (link.startsWith(`/projects/${pid}`)) return false;
+            if (link === `/projects/${pid}` || link.startsWith(`/projects/${pid}?`) || link.startsWith(`/projects/${pid}/`)) return false;
             return true;
           });
         }

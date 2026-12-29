@@ -8,6 +8,7 @@ import { engagementTypeLabel, deliveryScopeLabel } from '../../lib/projectConsta
 import { downloadCsv } from '../utils/downloadCsv';
 import { earnedValueFromTasks } from '../../lib/earnedValue.js';
 import { useLocale } from '../context/LocaleContext';
+import { HELPDESK_REPORT_HEADER, helpdeskReportRows, slaSummary } from '../../lib/slaReport.js';
 
 export default function Reports() {
   const { t } = useLocale();
@@ -28,14 +29,14 @@ export default function Reports() {
     const loadTo = new Date();
     loadTo.setDate(loadTo.getDate() + 14);
     Promise.all([
-      api.projects.list(),
+      api.projects.portfolio(),
       api.projectTasks.list(),
       api.availability.workload(from, loadTo.toISOString().slice(0, 10)),
       api.issues.list(),
       api.projectPhases.list(),
     ])
       .then(([pr, tk, wl, iss, ph]) => {
-        setProjects(pr);
+        setProjects((Array.isArray(pr) ? pr : []).filter((p) => p.status !== 'archived'));
         setTasks(tk);
         setWorkload(wl?.workload || []);
         setIssues(iss);
@@ -76,21 +77,9 @@ export default function Reports() {
   };
 
   const exportHelpdesk = () => {
-    const header = ['Ticket', 'Title', 'Status', 'Priority', 'Category', 'Project', 'Client', 'Assignee', 'Created', 'Updated'];
-    const rows = issues.map((i) => [
-      i.ticket_no,
-      i.title,
-      i.status,
-      i.priority,
-      i.category,
-      i.project_name || '',
-      i.client_name || '',
-      i.assignee_name || '',
-      i.created_at || '',
-      i.updated_at || '',
-    ]);
-    downloadCsv(`pmo-helpdesk-${from}.csv`, [header, ...rows]);
+    downloadCsv(`pmo-helpdesk-${from}.csv`, [HELPDESK_REPORT_HEADER, ...helpdeskReportRows(issues)]);
   };
+  const sla = useMemo(() => slaSummary(issues), [issues]);
 
   const ev = useMemo(() => earnedValueFromTasks(tasks), [tasks]);
   const programGroups = useMemo(() => {
@@ -170,6 +159,10 @@ export default function Reports() {
         <section className="ui-card pmo-report-card">
           <div className="pmo-report-card__icon" aria-hidden>🎫</div>
           <h2 className="pmo-report-card__title">{t('reports.helpdesk')}</h2>
+          <p className="pmo-data-list__meta">
+            SLA met {sla.met} · Breached {sla.breached} · Running {sla.within}
+            {sla.compliance != null ? ` · Compliance ${sla.compliance}%` : ''}
+          </p>
           <div className="pmo-report-card__actions">
             <button type="button" className="btn btn-primary" onClick={exportHelpdesk}>
               {t('action.downloadCsv')}

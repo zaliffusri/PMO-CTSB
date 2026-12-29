@@ -57,5 +57,15 @@ describe('local backlog → task promote', () => {
 
     const linked = await store.findBacklogById(backlogId);
     expect(Number(linked.task_id)).toBe(Number(taskId));
+
+    const session = await store.createTimeSession({
+      task_id: taskId,
+      person_id: personId,
+      project_id: projectId,
+      started_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    });
+    const stopped = await store.stopTimeSession(session.id);
+    expect(stopped.hoursAdded).toBe(1);
+    expect((await store.findBacklogById(backlogId)).actual_hours).toBe(stopped.task.actual_hours);
   });
 });

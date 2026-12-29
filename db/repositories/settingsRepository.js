@@ -1,4 +1,5 @@
 import { defaultSettings } from '../../lib/defaultSettings.js';
+import { resolveHelpdeskSlaPolicy } from '../../lib/sla.js';
 import { resolveEpbtModules } from '../../lib/epbtModules.js';
 import {
   SMTP_EMBED_KEY,
@@ -11,13 +12,14 @@ import {
   applyAzureAdEmbedToSettings,
   embedAzureAdIntoSettings,
 } from '../../lib/azureAdSettingsEmbed.js';
+import { TEAMS_EMBED_KEY, resolveTeamsNotify } from '../../lib/teamsWorkflow.js';
 import { AUDIT_LOG_MAX, nextId } from '../runtime/helpers.js';
 import { isDbMode, dbSelect, dbInsert, dbUpsert } from '../runtime/query.js';
 
 /** Legacy Graph embed key — ignore as a location; stop reading/writing Graph secrets. */
 const LEGACY_MS_GRAPH_EMBED_KEY = '__pmo_ms_graph__';
 const MS_CALENDAR_EMBED_KEY = '__pmo_ms_calendar__';
-const SECRET_MILEAGE_KEYS = new Set([SMTP_EMBED_KEY, AZURE_AD_EMBED_KEY, LEGACY_MS_GRAPH_EMBED_KEY, MS_CALENDAR_EMBED_KEY]);
+const SECRET_MILEAGE_KEYS = new Set([SMTP_EMBED_KEY, AZURE_AD_EMBED_KEY, LEGACY_MS_GRAPH_EMBED_KEY, MS_CALENDAR_EMBED_KEY, TEAMS_EMBED_KEY]);
 
 async function ensureEpbtModulesColumn() {
   try {
@@ -97,6 +99,8 @@ function normalizeSettingsFromRaw(raw = {}) {
     azure_ad_client_private_key: withSecrets.azure_ad_client_private_key != null ? String(withSecrets.azure_ad_client_private_key) : d.azure_ad_client_private_key,
     azure_ad_allow_signup: withSecrets.azure_ad_allow_signup !== false,
     teams_calendar_sync: withSecrets.teams_calendar_sync !== false,
+    helpdesk_sla: resolveHelpdeskSlaPolicy({ helpdesk_sla: withSecrets.helpdesk_sla }),
+    teams_notify: resolveTeamsNotify(rawMileage[TEAMS_EMBED_KEY] || raw.teams_notify),
     ms_calendar_tokens: rawMileage[MS_CALENDAR_EMBED_KEY] && typeof rawMileage[MS_CALENDAR_EMBED_KEY] === 'object'
       ? rawMileage[MS_CALENDAR_EMBED_KEY]
       : (raw.ms_calendar_tokens && typeof raw.ms_calendar_tokens === 'object' ? raw.ms_calendar_tokens : {}),
@@ -118,6 +122,7 @@ function buildSettingsAppRow(settings) {
   if (s.ms_calendar_tokens && typeof s.ms_calendar_tokens === 'object') {
     mileage[MS_CALENDAR_EMBED_KEY] = s.ms_calendar_tokens;
   }
+  mileage[TEAMS_EMBED_KEY] = resolveTeamsNotify(s.teams_notify);
   return {
     id: 1,
     activity_locations: s.activity_locations ?? [],
@@ -131,11 +136,12 @@ function buildSettingsAppRow(settings) {
     org_tagline: s.org_tagline ?? null,
     org_logo_url: s.org_logo_url ?? null,
     org_banner_url: s.org_banner_url ?? null,
+    helpdesk_sla: s.helpdesk_sla ?? null,
   };
 }
 
 async function upsertSettingsAppRow(settings) {
-  const optionalColumns = ['org_display_name', 'org_tagline', 'org_logo_url', 'org_banner_url', 'epbt_modules'];
+  const optionalColumns = ['helpdesk_sla', 'org_display_name', 'org_tagline', 'org_logo_url', 'org_banner_url', 'epbt_modules'];
   let row = buildSettingsAppRow(settings);
   let ensured = false;
   try {
@@ -224,6 +230,8 @@ function mergeSettingsPatch(cur, patch, prevSmtpEmbed) {
   delete next.ms_graph_tenant_id;
   delete next.ms_graph_client_id;
   delete next.ms_graph_client_secret;
+  next.teams_notify = resolveTeamsNotify(patch.teams_notify !== undefined ? patch.teams_notify : cur?.teams_notify);
+  next.mileage_from_office_km[TEAMS_EMBED_KEY] = next.teams_notify;
   embedSmtpIntoSettings(next);
   embedAzureAdIntoSettings(next);
   return next;

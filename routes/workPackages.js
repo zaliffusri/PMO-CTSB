@@ -4,7 +4,9 @@ import { PROJECT_CLASSIFICATIONS } from '../lib/projectConstants.js';
 import { templateForClassification } from '../lib/phaseConstants.js';
 import { WORK_PACKAGE_STATUS_SET } from '../lib/workPackageConstants.js';
 import { OPEN_BACKLOG_STATUSES } from '../lib/backlogConstants.js';
-import { canCreateProject } from '../lib/permissions.js';
+import { canCreateProject, canViewFinance } from '../lib/permissions.js';
+import { getVisibleProjectIdSet, canAccessProject, filterByProjectScope } from '../lib/projectScope.js';
+import { logProjectActivity } from '../lib/projectActivity.js';
 
 export const workPackagesRouter = Router();
 
@@ -22,7 +24,7 @@ function enrichWorkPackage(wp, preloaded = null) {
   const phases = preloaded?.phases ?? [];
   const backlogs = preloaded?.backlogs ?? [];
   const wpId = Number(wp.id);
-  const wpTasks = tasks.filter((t) => Number(t.work_package_id) === wpId);
+  const wpTasks = tasks.filter((t) => Number(t.work_package_id) === wpId && t.task_kind !== 'group');
   const wpPhases = phases.filter((p) => Number(p.work_package_id) === wpId);
   const wpBacklogs = backlogs.filter((b) => Number(b.work_package_id) === wpId);
   const currentPhase = wpPhases.find((p) => p.status === 'in_progress')
@@ -37,7 +39,7 @@ function enrichWorkPackage(wp, preloaded = null) {
     task_count: wpTasks.length,
     phase_count: wpPhases.length,
     backlog_count: wpBacklogs.length,
-    open_backlog_count: wpBacklogs.filter((b) => OPEN_BACKLOG_STATUSES.has(b.status)).length,
+    open_backlog_count: wpBacklogs.filter((b) => !b.task_id && OPEN_BACKLOG_STATUSES.has(b.status)).length,
     current_phase: currentPhase?.name || null,
     total_contract: totalContract,
     total_paid: totalPaid,
@@ -47,11 +49,11 @@ function enrichWorkPackage(wp, preloaded = null) {
 async function loadWorkPackageMetaContext(projectId = null) {
   const pid = Number.isFinite(Number(projectId)) ? Number(projectId) : null;
   const taskFilters = pid != null
-    ? { project_id: pid, columns: 'id,work_package_id' }
-    : { columns: 'id,work_package_id,project_id' };
+    ? { project_id: pid, columns: 'id,work_package_id,task_kind' }
+    : { columns: 'id,work_package_id,project_id,task_kind' };
   const backlogFilters = pid != null
-    ? { project_id: pid, columns: 'id,work_package_id,status' }
-    : { columns: 'id,work_package_id,status,project_id' };
+    ? { project_id: pid, columns: 'id,work_package_id,status,task_id' }
+    : { columns: 'id,work_package_id,status,project_id,task_id' };
 
   const [tasks, phases, backlogs] = await Promise.all([
     store.listProjectTasks(taskFilters).catch(() => []),
@@ -59,6 +61,15 @@ async function loadWorkPackageMetaContext(projectId = null) {
     store.listBacklogs(backlogFilters).catch(() => []),
   ]);
   return { tasks, phases, backlogs };
+}
+
+function forViewer(wp, user) {
+  if (canCreateProject(user) || canViewFinance(user)) return wp;
+  return { ...wp, total_contract: null, total_paid: null };
+}
+
+function invalidRange(start, end) {
+  return Boolean(start && end && String(end).slice(0, 10) < String(start).slice(0, 10));
 }
 
 function emptyMetaContext() {
@@ -78,14 +89,16 @@ async function resolveProjectLite(projectId) {
 workPackagesRouter.get('/', async (req, res) => {
   try {
     const projectId = req.query.project_id ? +req.query.project_id : null;
-    const packages = projectId
+    const visible = await getVisibleProjectIdSet(store, req.user);
+    if (projectId && !canAccessProject(req.user, projectId, visible)) return res.json([]);
+    const packages = filterByProjectScope(projectId
       ? await store.listWorkPackages(projectId)
-      : await store.listWorkPackages();
+      : await store.listWorkPackages(), visible);
     if (!packages?.length) return res.json([]);
 
     const ctx = await loadWorkPackageMetaContext(Number.isFinite(projectId) ? projectId : null);
     const list = packages
-      .map((w) => enrichWorkPackage(w, ctx))
+      .map((w) => forViewer(enrichWorkPackage(w, ctx), req.user))
       .filter((w) => w && Number.isFinite(Number(w.id)));
     list.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || (a.name || '').localeCompare(b.name || ''));
     res.json(list);
@@ -101,9 +114,11 @@ workPackagesRouter.get('/:id', async (req, res) => {
     const wp = typeof store.findWorkPackageById === 'function'
       ? await store.findWorkPackageById(+req.params.id)
       : (await store.listWorkPackages()).find((w) => Number(w.id) === +req.params.id) || null;
-    if (!wp) return res.status(404).json({ error: 'Work package not found' });
+    if (!wp || !canAccessProject(req.user, wp.project_id, await getVisibleProjectIdSet(store, req.user))) {
+      return res.status(404).json({ error: 'Work package not found' });
+    }
     const ctx = await loadWorkPackageMetaContext(wp.project_id);
-    res.json(enrichWorkPackage(wp, ctx));
+    res.json(forViewer(enrichWorkPackage(wp, ctx), req.user));
   } catch (e) {
     console.error('work-packages GET/:id failed', e);
     res.status(500).json({ error: e?.message || 'Failed to load work package' });
@@ -124,6 +139,9 @@ workPackagesRouter.post('/', async (req, res) => {
       return res.status(400).json({ error: 'Invalid delivery scope' });
     }
 
+    if (invalidRange(body.start_date, body.end_date)) {
+      return res.status(400).json({ error: 'End date cannot be before the start date' });
+    }
     const projectId = +body.project_id;
     const project = await resolveProjectLite(projectId);
     if (!project) return res.status(404).json({ error: 'Project not found' });
@@ -149,6 +167,7 @@ workPackagesRouter.post('/', async (req, res) => {
       summary: `Created work package "${wp.name}" (${wp.classification}) in ${project.name}`,
     }).catch((e) => console.warn('work-package audit:', e?.message || e));
     store.persistToSupabase().catch((e) => console.warn('persist:', e?.message || e));
+    await logProjectActivity(store, projectId, req.user, `Added phase “${String(body.name).trim()}”`);
 
     res.status(201).json(wp);
   } catch (e) {
@@ -188,6 +207,10 @@ workPackagesRouter.put('/:id', async (req, res) => {
     if (body.start_date !== undefined) patch.start_date = body.start_date || null;
     if (body.end_date !== undefined) patch.end_date = body.end_date || null;
     if (body.sort_order != null) patch.sort_order = +body.sort_order;
+    const next = { ...cur, ...patch };
+    if ((patch.start_date !== undefined || patch.end_date !== undefined) && invalidRange(next.start_date, next.end_date)) {
+      return res.status(400).json({ error: 'End date cannot be before the start date' });
+    }
 
     await store.updateWorkPackage(id, patch);
     store.persistToSupabase().catch((e) => console.warn('persist:', e?.message || e));
@@ -218,6 +241,7 @@ workPackagesRouter.delete('/:id', async (req, res) => {
     if (!cur) return res.status(404).json({ error: 'Work package not found' });
 
     await store.deleteWorkPackage(id);
+    await logProjectActivity(store, cur.project_id, req.user, `Deleted phase “${cur.name}”`);
     store.appendAuditLog(req.user, {
       action: 'delete',
       target_type: 'work_package',

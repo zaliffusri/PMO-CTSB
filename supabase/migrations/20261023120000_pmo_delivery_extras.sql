@@ -8,10 +8,10 @@ alter table public.task_time_sessions add column if not exists billable boolean 
 alter table public.task_time_sessions add column if not exists approved_at timestamptz;
 alter table public.task_time_sessions add column if not exists approved_by_user_id bigint;
 
-alter table public.issues add column if not exists sla_hours numeric;
-alter table public.issues add column if not exists sla_due_at timestamptz;
-alter table public.issues add column if not exists csat_score integer;
-alter table public.issues add column if not exists csat_comment text;
+alter table public.issues_app add column if not exists sla_hours numeric;
+alter table public.issues_app add column if not exists sla_due_at timestamptz;
+alter table public.issues_app add column if not exists csat_score integer;
+alter table public.issues_app add column if not exists csat_comment text;
 
 alter table public.backlogs_app add column if not exists approval_status text;
 alter table public.backlogs_app add column if not exists approved_by_user_id bigint;

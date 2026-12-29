@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../AuthContext';
+import { rememberSsoReturn } from '../utils/ssoReturn';
 import { useBranding } from '../context/BrandingContext';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import PartnerLogos from '../components/PartnerLogos';
@@ -148,6 +149,7 @@ export default function AuthScreen() {
               title={ssoReady ? t('action.microsoft') : t('auth.sso.not_configured')}
               onClick={() => {
                 if (!ssoReady) return;
+                rememberSsoReturn();
                 window.location.assign('/api/auth/microsoft');
               }}
             >

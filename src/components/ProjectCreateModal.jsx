@@ -3,6 +3,8 @@ import ClientMultiSelect from './ClientMultiSelect';
 
 import { PROJECT_ENGAGEMENT_TYPES } from '../../lib/projectConstants.js';
 import { normalizeProjectShortCode, suggestProjectShortCode } from '../../lib/projectShortCode.js';
+import { PROJECT_TEMPLATES, findProjectTemplate, templateTaskCount } from '../../lib/projectTemplates.js';
+import { templateForClassification } from '../../lib/phaseConstants.js';
 import { api } from '../api';
 
 export { PROJECT_ENGAGEMENT_TYPES };
@@ -22,6 +24,8 @@ const EMPTY_FORM = {
   start_date: '',
   end_date: '',
   program_name: '',
+  contract_ref: '',
+  template_id: '',
   client_ids: [],
 };
 
@@ -158,6 +162,8 @@ export default function ProjectCreateModal({
     const map = new Map((clients || []).map((c) => [c.id, c.name]));
     return form.client_ids.map((id) => map.get(id)).filter(Boolean);
   }, [form.client_ids, clients]);
+
+  const template = findProjectTemplate(form.template_id);
 
   if (!open) return null;
 
@@ -313,6 +319,37 @@ export default function ProjectCreateModal({
               </div>
 
               <div className="form-field">
+                <label className="form-field__label" htmlFor="project-create-template">
+                  Template
+                  <span className="form-field__optional">Optional</span>
+                </label>
+                <select
+                  id="project-create-template"
+                  className="form-field__input"
+                  value={form.template_id}
+                  onChange={(e) => {
+                    const next = findProjectTemplate(e.target.value);
+                    setForm((f) => ({
+                      ...f,
+                      template_id: e.target.value,
+                      engagement_type: f.engagement_type || next?.engagement_type || '',
+                    }));
+                  }}
+                >
+                  <option value="">Blank project</option>
+                  {PROJECT_TEMPLATES.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>{tpl.label}</option>
+                  ))}
+                </select>
+                {template && (
+                  <span className="form-field__hint">
+                    {template.description} Adds {template.phases.length} phase, {templateTaskCount(template)} tasks
+                    and {templateForClassification(template.classification).length} milestones.
+                  </span>
+                )}
+              </div>
+
+              <div className="form-field">
                 <label className="form-field__label" htmlFor="project-create-desc">
                   Description
                   <span className="form-field__optional">Optional</span>
@@ -410,6 +447,22 @@ export default function ProjectCreateModal({
               </div>
 
               <div className="form-field">
+                <label className="form-field__label" htmlFor="project-create-contract">
+                  Contract / LO / PO reference
+                  <span className="form-field__optional">Optional</span>
+                </label>
+                <input
+                  id="project-create-contract"
+                  type="text"
+                  className="form-field__input"
+                  placeholder="e.g. PO-2026-0142"
+                  maxLength={120}
+                  value={form.contract_ref}
+                  onChange={(e) => setForm((f) => ({ ...f, contract_ref: e.target.value }))}
+                />
+              </div>
+
+              <div className="form-field">
                 <label className="form-field__label">Client company</label>
                 <ClientMultiSelect
                   clients={clients}
@@ -433,6 +486,8 @@ export default function ProjectCreateModal({
                   <div><dt>Timeline</dt><dd>{formatPreviewDate(form.start_date)} → {formatPreviewDate(form.end_date)}</dd></div>
                   <div><dt>Program</dt><dd>{form.program_name.trim() || '—'}</dd></div>
                   <div><dt>Client</dt><dd>{clientNames.length ? clientNames[0] : 'None linked'}</dd></div>
+                  {form.contract_ref.trim() && <div><dt>Reference</dt><dd>{form.contract_ref.trim()}</dd></div>}
+                  {template && <div><dt>Template</dt><dd>{template.label}</dd></div>}
                 </dl>
               </div>
             </div>

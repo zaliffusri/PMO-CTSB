@@ -2,14 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
 
 /**
- * Loads helpdesk list data (issues, projects, clients, people, backlogs).
+ * Loads helpdesk list data (issues, projects, clients, people).
  */
 export function useHelpdeskData(mineOnly) {
   const [issues, setIssues] = useState([]);
   const [projects, setProjects] = useState([]);
   const [clients, setClients] = useState([]);
   const [people, setPeople] = useState([]);
-  const [backlogs, setBacklogs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
 
@@ -21,14 +20,12 @@ export function useHelpdeskData(mineOnly) {
       api.projects.list(),
       api.clients.list(),
       api.people.list(),
-      api.backlogs.list(),
     ])
-      .then(([iss, pr, cl, pe, bl]) => {
+      .then(([iss, pr, cl, pe]) => {
         setIssues(iss);
         setProjects(pr);
         setClients(cl);
         setPeople(pe);
-        setBacklogs(bl);
       })
       .catch((err) => setLoadError(err.message || 'Failed to load helpdesk'))
       .finally(() => setLoading(false));
@@ -42,8 +39,6 @@ export function useHelpdeskData(mineOnly) {
     projects,
     clients,
     people,
-    backlogs,
-    setBacklogs,
     loading,
     loadError,
     load,

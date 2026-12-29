@@ -4,10 +4,14 @@ import {
   PHASE_STATUS_SET,
   PAYMENT_STATUS_SET,
   templateForClassification,
+  phaseStatusLabel,
 } from '../lib/phaseConstants.js';
 import { buildMaintenanceRenewals } from '../lib/financeRenewals.js';
 import { canCreateProject, canViewFinance } from '../lib/permissions.js';
-import { reloadStore, persistStore } from '../lib/storeSync.js';
+import { persistStore } from '../lib/storeSync.js';
+import { getVisibleProjectIdSet, canAccessProject, filterByProjectScope } from '../lib/projectScope.js';
+import { logProjectActivity } from '../lib/projectActivity.js';
+import { todayIso } from '../lib/pmoMetrics.js';
 
 export const projectPhasesRouter = Router();
 
@@ -171,6 +175,8 @@ projectPhasesRouter.get('/', async (req, res) => {
     const workPackageId = req.query.work_package_id ? +req.query.work_package_id : null;
     const scopedProjectId = Number.isFinite(projectId) ? projectId : null;
 
+    const visible = await getVisibleProjectIdSet(store, req.user);
+    if (scopedProjectId != null && !canAccessProject(req.user, scopedProjectId, visible)) return res.json([]);
     const [ctx, phaseRows] = await Promise.all([
       loadPhaseMetaContext(scopedProjectId),
       scopedProjectId != null
@@ -178,8 +184,11 @@ projectPhasesRouter.get('/', async (req, res) => {
         : store.listProjectPhases(),
     ]);
 
-    let list = await Promise.all(phaseRows.map((p) => enrichPhase(p, ctx)));
-    if (workPackageId) list = list.filter((p) => p.work_package_id === workPackageId);
+    let list = await Promise.all(filterByProjectScope(phaseRows, visible).map((p) => enrichPhase(p, ctx)));
+    if (workPackageId) list = list.filter((p) => Number(p.work_package_id) === workPackageId);
+    if (!canViewFinance(req.user) && !canCreateProject(req.user)) {
+      list = list.map((p) => ({ ...p, payment_amount: null, invoice_no: null, invoice_date: null, paid_date: null }));
+    }
     list.sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
     res.json(list);
   } catch (e) {
@@ -272,8 +281,8 @@ projectPhasesRouter.post('/', async (req, res) => {
     sort_order: body.sort_order != null ? +body.sort_order : 99,
     status: PHASE_STATUS_SET.has(body.status) ? body.status : 'pending',
     target_date: body.target_date || null,
-    completed_date: body.completed_date || null,
-    progress_percent: body.progress_percent != null ? +body.progress_percent : 0,
+    completed_date: body.completed_date || (body.status === 'completed' ? todayIso() : null),
+    progress_percent: body.status === 'completed' ? 100 : body.progress_percent != null ? +body.progress_percent : 0,
     payment_amount: body.payment_amount != null && body.payment_amount !== '' ? +body.payment_amount : null,
     payment_currency: body.payment_currency || 'MYR',
     invoice_no: body.invoice_no || null,
@@ -282,6 +291,7 @@ projectPhasesRouter.post('/', async (req, res) => {
     payment_status: PAYMENT_STATUS_SET.has(body.payment_status) ? body.payment_status : 'pending',
     notes: body.notes || null,
   });
+  await logProjectActivity(store, projectId, req.user, `Added milestone “${String(body.name).trim()}”`);
   if (!(await persistStore(res))) return;
   const phases = await store.listProjectPhases(projectId);
   res.status(201).json(await enrichPhase(phases.find((p) => p.id === id)));
@@ -300,13 +310,42 @@ projectPhasesRouter.put('/:id', async (req, res) => {
   const body = req.body || {};
   const patch = {};
   if (canPmo) {
-    if (body.name != null) patch.name = String(body.name).trim();
+    if (body.name != null) {
+      patch.name = String(body.name).trim();
+      if (!patch.name) return res.status(400).json({ error: 'Milestone name is required' });
+    }
     if (body.status != null && PHASE_STATUS_SET.has(body.status)) patch.status = body.status;
     if (body.target_date !== undefined) patch.target_date = body.target_date || null;
     if (body.completed_date !== undefined) patch.completed_date = body.completed_date || null;
     if (body.progress_percent != null) patch.progress_percent = Math.min(100, Math.max(0, +body.progress_percent || 0));
+    if (patch.status === 'completed') {
+      patch.progress_percent = 100;
+    } else if (patch.status && cur.status === 'completed') {
+      if (patch.progress_percent == null || patch.progress_percent >= 100) {
+        patch.progress_percent = patch.status === 'pending' ? 0 : 90;
+      }
+      if (patch.completed_date === undefined) patch.completed_date = null;
+    } else if (patch.status === 'pending' && patch.progress_percent == null) {
+      patch.progress_percent = 0;
+    } else if (!patch.status && patch.progress_percent != null) {
+      if (patch.progress_percent >= 100) patch.status = 'completed';
+      else if (cur.status === 'completed') {
+        patch.status = patch.progress_percent > 0 ? 'in_progress' : 'pending';
+        if (patch.completed_date === undefined) patch.completed_date = null;
+      } else if (cur.status === 'pending' && patch.progress_percent > 0) patch.status = 'in_progress';
+    }
     if (body.notes !== undefined) patch.notes = body.notes || null;
     if (body.sort_order != null) patch.sort_order = +body.sort_order;
+    if (body.work_package_id !== undefined) {
+      const wpId = body.work_package_id != null && body.work_package_id !== '' ? +body.work_package_id : null;
+      if (wpId != null) {
+        const wp = await store.findWorkPackageById(wpId);
+        if (!wp || Number(wp.project_id) !== Number(cur.project_id)) {
+          return res.status(400).json({ error: 'Phase not found in this project' });
+        }
+      }
+      patch.work_package_id = wpId;
+    }
   }
   if (canFinance || canPmo) {
     if (body.payment_amount !== undefined) {
@@ -319,15 +358,46 @@ projectPhasesRouter.put('/:id', async (req, res) => {
     if (body.payment_status != null && PAYMENT_STATUS_SET.has(body.payment_status)) {
       patch.payment_status = body.payment_status;
       if (body.payment_status === 'paid' && body.paid_date === undefined && !cur.paid_date) {
-        patch.paid_date = new Date().toISOString().slice(0, 10);
+        patch.paid_date = todayIso();
       }
       if (body.payment_status === 'invoiced' && body.invoice_date === undefined && !cur.invoice_date) {
-        patch.invoice_date = new Date().toISOString().slice(0, 10);
+        patch.invoice_date = todayIso();
+      }
+      if (cur.payment_status === 'paid' && body.payment_status !== 'paid' && body.paid_date === undefined) {
+        patch.paid_date = null;
       }
     }
   }
   await store.updateProjectPhase(id, patch);
+  if (patch.status && patch.status !== cur.status) {
+    await logProjectActivity(store, cur.project_id, req.user,
+      `Milestone “${patch.name || cur.name}”: ${phaseStatusLabel(cur.status)} → ${phaseStatusLabel(patch.status)}`);
+  }
   if (!(await persistStore(res))) return;
   const updated = (await store.listProjectPhases(cur.project_id)).find((p) => p.id === id);
   res.json(await enrichPhase(updated));
+});
+
+projectPhasesRouter.delete('/:id', async (req, res) => {
+  try {
+    if (!canCreateProject(req.user)) return res.status(403).json({ error: 'Only PMO can delete milestones' });
+    const id = +req.params.id;
+    const cur = (await store.listProjectPhases()).find((p) => Number(p.id) === id);
+    if (!cur) return res.status(404).json({ error: 'Milestone not found' });
+    if (cur.payment_status === 'paid' || cur.payment_status === 'invoiced') {
+      return res.status(400).json({ error: 'Invoiced or paid milestones cannot be deleted. Change the payment status first.' });
+    }
+    await store.deleteProjectPhase(id);
+    await logProjectActivity(store, cur.project_id, req.user, `Deleted milestone “${cur.name}”`);
+    await store.appendAuditLog(req.user, {
+      action: 'delete',
+      target_type: 'project_phases',
+      target_id: id,
+      summary: `Deleted milestone "${cur.name}"`,
+    });
+    if (!(await persistStore(res))) return;
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: e?.message || 'Failed to delete milestone' });
+  }
 });

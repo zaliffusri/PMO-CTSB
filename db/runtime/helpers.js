@@ -128,6 +128,9 @@ export function projectRowForDb(p) {
   if (p.eot_log !== undefined) {
     row.eot_log = Array.isArray(p.eot_log) ? p.eot_log : [];
   }
+  if (p.contract_ref) {
+    row.contract_ref = String(p.contract_ref).trim();
+  }
   if (p.program_name !== undefined) {
     row.program_name = p.program_name != null && String(p.program_name).trim()
       ? String(p.program_name).trim()

@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { deliveryScopeLabel, PHASE_UI } from '../../lib/projectConstants.js';
+import { formatProjectDate, todayIso } from '../../lib/pmoMetrics.js';
 import { api } from '../api';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import UiEmptyState from './UiEmptyState';
@@ -47,7 +48,31 @@ function summarizePhases(phaseList = []) {
   };
 }
 
-function PhaseCard({ phase, idx, canManage, canFinance, patchPhase }) {
+function BlurField({ label, value, type = 'text', onSave, ...rest }) {
+  const shown = value == null ? '' : type === 'date' ? String(value).slice(0, 10) : String(value);
+  return (
+    <label className="delivery-field">
+      {label}
+      <input
+        key={shown}
+        type={type}
+        className="form-field__input"
+        defaultValue={shown}
+        onBlur={(e) => {
+          const next = e.target.value.trim();
+          if (next === shown) return;
+          if (type === 'number' && next !== '' && shown !== '' && Number(next) === Number(shown)) return;
+          onSave(next);
+        }}
+        onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+        {...rest}
+      />
+    </label>
+  );
+}
+
+function PhaseCard({ phase, idx, canManage, canFinance, patchPhase, deletePhase, workPackages = [] }) {
+  const late = phase.status !== 'completed' && phase.target_date && String(phase.target_date).slice(0, 10) < todayIso();
   return (
     <div className={`delivery-phase-card delivery-phase-card--${phase.status}`}>
       <div className="delivery-phase-card__header">
@@ -57,6 +82,7 @@ function PhaseCard({ phase, idx, canManage, canFinance, patchPhase }) {
           <span className={`pmo-health-badge pmo-health-${phase.status === 'completed' ? 'on_track' : phase.status === 'blocked' ? 'blocked' : 'at_risk'}`}>
             {phaseStatusLabel(phase.status)}
           </span>
+          {late && <span className="project-task-due project-task-due--danger">Overdue</span>}
         </div>
         {(canManage || canFinance) && (
           <span className={`delivery-payment-badge delivery-payment-badge--${phase.payment_status}`}>
@@ -70,32 +96,44 @@ function PhaseCard({ phase, idx, canManage, canFinance, patchPhase }) {
           <div className="pmo-progress-fill" style={{ width: `${phase.progress_percent || 0}%` }} />
         </div>
 
+        {!canManage && (
+          <p className="delivery-phase-meta">
+            {phase.progress_percent || 0}% · Target {formatProjectDate(phase.target_date) || 'not set'}
+          </p>
+        )}
         <div className="delivery-phase-fields">
           {canManage && (
             <>
+              {workPackages.length > 0 && (
+                <label className="delivery-field">
+                  {PHASE_UI.singular}
+                  <select
+                    className="form-field__input"
+                    value={phase.work_package_id != null ? String(phase.work_package_id) : ''}
+                    onChange={(e) => patchPhase(phase.id, { work_package_id: e.target.value ? +e.target.value : null })}
+                  >
+                    <option value="">Unassigned</option>
+                    {workPackages.map((wp) => <option key={wp.id} value={wp.id}>{wp.name}</option>)}
+                  </select>
+                </label>
+              )}
               <label className="delivery-field">
                 Status
                 <select className="form-field__input" value={phase.status} onChange={(e) => patchPhase(phase.id, { status: e.target.value })}>
                   {PHASE_STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
                 </select>
               </label>
-              <label className="delivery-field">
-                Progress %
-                <input type="number" min={0} max={100} className="form-field__input" defaultValue={phase.progress_percent || 0} onBlur={(e) => patchPhase(phase.id, { progress_percent: +e.target.value || 0 })} />
-              </label>
-              <label className="delivery-field">
-                Target date
-                <input type="date" className="form-field__input" defaultValue={phase.target_date || ''} onBlur={(e) => patchPhase(phase.id, { target_date: e.target.value || null })} />
-              </label>
+              <BlurField label="Progress %" type="number" min={0} max={100} value={phase.progress_percent || 0}
+                onSave={(v) => patchPhase(phase.id, { progress_percent: +v || 0 })} />
+              <BlurField label="Target date" type="date" value={phase.target_date}
+                onSave={(v) => patchPhase(phase.id, { target_date: v || null })} />
             </>
           )}
 
           {(canFinance || canManage) && phase.payment_status !== 'not_applicable' && (
             <>
-              <label className="delivery-field">
-                Amount (MYR)
-                <input type="number" min={0} step="0.01" className="form-field__input" defaultValue={phase.payment_amount ?? ''} onBlur={(e) => patchPhase(phase.id, { payment_amount: e.target.value !== '' ? +e.target.value : null })} />
-              </label>
+              <BlurField label="Amount (MYR)" type="number" min={0} step="0.01" value={phase.payment_amount}
+                onSave={(v) => patchPhase(phase.id, { payment_amount: v !== '' ? +v : null })} />
               <label className="delivery-field">
                 Payment status
                 <select className="form-field__input" value={phase.payment_status} onChange={(e) => patchPhase(phase.id, { payment_status: e.target.value })}>
@@ -104,24 +142,35 @@ function PhaseCard({ phase, idx, canManage, canFinance, patchPhase }) {
                   ))}
                 </select>
               </label>
-              <label className="delivery-field">
-                Invoice no
-                <input type="text" className="form-field__input" defaultValue={phase.invoice_no || ''} onBlur={(e) => patchPhase(phase.id, { invoice_no: e.target.value || null })} />
-              </label>
-              <label className="delivery-field">
-                Invoice date
-                <input type="date" className="form-field__input" defaultValue={phase.invoice_date || ''} onBlur={(e) => patchPhase(phase.id, { invoice_date: e.target.value || null })} />
-              </label>
-              <label className="delivery-field">
-                Paid date
-                <input type="date" className="form-field__input" defaultValue={phase.paid_date || ''} onBlur={(e) => patchPhase(phase.id, { paid_date: e.target.value || null })} />
-              </label>
+              <BlurField label="Invoice no" value={phase.invoice_no}
+                onSave={(v) => patchPhase(phase.id, { invoice_no: v || null })} />
+              <BlurField label="Invoice date" type="date" value={phase.invoice_date}
+                onSave={(v) => patchPhase(phase.id, { invoice_date: v || null })} />
+              <BlurField label="Paid date" type="date" value={phase.paid_date}
+                onSave={(v) => patchPhase(phase.id, { paid_date: v || null })} />
             </>
           )}
         </div>
 
         {phase.backlog_count > 0 && (
-          <p className="delivery-phase-meta">{phase.backlog_count} backlog item(s) in this phase</p>
+          <p className="delivery-phase-meta">{phase.backlog_count} backlog item(s) linked to this milestone</p>
+        )}
+        {canManage && (
+          <div className="pmo-row-actions" style={{ justifyContent: 'flex-end', marginTop: '0.5rem' }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                const name = prompt('Rename milestone', phase.name)?.trim();
+                if (name && name !== phase.name) patchPhase(phase.id, { name });
+              }}
+            >
+              Rename
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" style={{ color: 'var(--danger)' }} onClick={() => deletePhase(phase)}>
+              Delete
+            </button>
+          </div>
         )}
       </div>
     </div>
@@ -138,7 +187,9 @@ function PackageDeliveryLane({
   showFinance,
   onAddPhase,
   patchPhase,
+  deletePhase,
   busy,
+  workPackages,
 }) {
   const summary = useMemo(() => summarizePhases(phases), [phases]);
   const statusLabel = status ? workPackageStatusLabel(status) : '';
@@ -158,20 +209,20 @@ function PackageDeliveryLane({
             )}
           </div>
         </div>
-        {canManage && (
+        {canManage && onAddPhase && (
           <button type="button" className="btn btn-primary btn-sm" onClick={onAddPhase} disabled={busy}>
-            + Add phase
+            + Add milestone
           </button>
         )}
       </header>
 
       <div className="delivery-package-lane__stats" aria-label={`${title} delivery summary`}>
         <div className="delivery-package-stat">
-          <span className="delivery-package-stat__label">Current phase</span>
+          <span className="delivery-package-stat__label">Current milestone</span>
           <span className="delivery-package-stat__value">{summary.current?.name || '—'}</span>
         </div>
         <div className="delivery-package-stat">
-          <span className="delivery-package-stat__label">Phases</span>
+          <span className="delivery-package-stat__label">Milestones</span>
           <span className="delivery-package-stat__value">{summary.count}</span>
         </div>
         <div className="delivery-package-stat">
@@ -197,7 +248,7 @@ function PackageDeliveryLane({
           <p>No payment milestones for this {PHASE_UI.singular.toLowerCase()} yet.</p>
           {canManage && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={onAddPhase} disabled={busy}>
-              + Add first phase
+              + Add first milestone
             </button>
           )}
         </div>
@@ -211,6 +262,8 @@ function PackageDeliveryLane({
               canManage={canManage}
               canFinance={canFinance}
               patchPhase={patchPhase}
+              deletePhase={deletePhase}
+              workPackages={workPackages}
             />
           ))}
         </div>
@@ -226,6 +279,7 @@ export default function ProjectDeliveryPanel({
   workPackageFilter = '',
   canManage = false,
   canFinance = false,
+  onChange,
 }) {
   const [phases, setPhases] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -237,11 +291,15 @@ export default function ProjectDeliveryPanel({
   const usesPackages = workPackages.length > 0;
   const showFinance = canFinance || canManage;
 
-  const load = () => {
-    setLoading(true);
+  const load = (silent = false) => {
+    if (!silent) setLoading(true);
     // Always load project phases; UI groups/filters by work package.
     api.projectPhases.list({ project_id: projectId })
-      .then((list) => setPhases(Array.isArray(list) ? list : []))
+      .then((list) => {
+        const rows = Array.isArray(list) ? list : [];
+        setPhases(rows);
+        onChange?.(rows);
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
   };
@@ -268,8 +326,9 @@ export default function ProjectDeliveryPanel({
 
   const unassignedPhases = useMemo(() => {
     if (!usesPackages) return [];
-    return phases.filter((p) => !p.work_package_id);
-  }, [usesPackages, phases]);
+    const ids = new Set(workPackages.map((wp) => Number(wp.id)));
+    return phases.filter((p) => !p.work_package_id || !ids.has(Number(p.work_package_id)));
+  }, [usesPackages, phases, workPackages]);
 
   const projectPhases = useMemo(() => {
     if (usesPackages) return [];
@@ -323,7 +382,7 @@ export default function ProjectDeliveryPanel({
           payment_amount: form.payment_amount !== '' ? +form.payment_amount : null,
         });
         closeForm();
-        load();
+        load(true);
       } catch (err) {
         alert(err.message);
       }
@@ -333,13 +392,25 @@ export default function ProjectDeliveryPanel({
   const patchPhase = async (id, partial) => {
     try {
       await api.projectPhases.update(id, partial);
-      load();
+      load(true);
     } catch (err) {
       alert(err.message);
     }
   };
 
-  if (loading) return <div className="page-loading">Loading delivery phases…</div>;
+  const deletePhase = async (phase) => {
+    if (!confirm(`Delete milestone "${phase.name}"?`)) return;
+    await run(async () => {
+      try {
+        await api.projectPhases.delete(phase.id);
+        load(true);
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  };
+
+  if (loading) return <div className="page-loading">Loading milestones…</div>;
 
   // Project without work packages: single delivery stream
   if (!usesPackages) {
@@ -347,11 +418,11 @@ export default function ProjectDeliveryPanel({
       <div className="project-delivery-panel">
         <section className="dashboard-stats helpdesk-kpis" aria-label="Delivery summary">
           <div className="dashboard-stat-card">
-            <span className="dashboard-stat-label">Current phase</span>
+            <span className="dashboard-stat-label">Current milestone</span>
             <span className="dashboard-stat-value dashboard-stat-value--sm">{projectSummary.current?.name || '—'}</span>
           </div>
           <div className="dashboard-stat-card">
-            <span className="dashboard-stat-label">Phase progress</span>
+            <span className="dashboard-stat-label">Milestone progress</span>
             <span className="dashboard-stat-value">{projectSummary.avgProgress}%</span>
           </div>
           {showFinance && (
@@ -374,19 +445,19 @@ export default function ProjectDeliveryPanel({
           </div>
           {canManage && (
             <button type="button" className="btn btn-primary btn-sm" onClick={() => openAddPhase()} disabled={busy}>
-              + Add phase
+              + Add milestone
             </button>
           )}
         </div>
 
         {projectPhases.length === 0 ? (
           <UiEmptyState
-            title="No delivery phases yet"
-            description="No delivery phases yet."
+            title="No milestones yet"
+            description="Track delivery and payment milestones for this project here."
             action={
               canManage ? (
                 <button type="button" className="btn btn-primary btn-sm" onClick={() => openAddPhase()} disabled={busy}>
-                  + Add phase
+                  + Add milestone
                 </button>
               ) : null
             }
@@ -401,6 +472,7 @@ export default function ProjectDeliveryPanel({
                 canManage={canManage}
                 canFinance={canFinance}
                 patchPhase={patchPhase}
+                deletePhase={deletePhase}
               />
             ))}
           </div>
@@ -449,22 +521,26 @@ export default function ProjectDeliveryPanel({
               showFinance={showFinance}
               onAddPhase={() => openAddPhase(lane.key)}
               patchPhase={patchPhase}
+              deletePhase={deletePhase}
               busy={busy}
+              workPackages={workPackages}
             />
           ))}
 
           {unassignedPhases.length > 0 && !workPackageFilter && (
             <PackageDeliveryLane
-              title="Unassigned phases"
-             
+              title="Unassigned milestones"
+              subtitle={canManage ? `Choose a ${PHASE_UI.singular.toLowerCase()} on each milestone to move it` : undefined}
               status={null}
               phases={unassignedPhases}
-              canManage={false}
+              canManage={canManage}
               canFinance={canFinance}
               showFinance={showFinance}
-              onAddPhase={() => {}}
+              onAddPhase={null}
               patchPhase={patchPhase}
+              deletePhase={deletePhase}
               busy={busy}
+              workPackages={workPackages}
             />
           )}
         </div>
@@ -506,8 +582,8 @@ function AddPhaseModal({
       <div className="modal-dialog" role="dialog" aria-modal="true">
         <div className="modal-dialog-header project-create-header">
           <div>
-            <p className="project-create-eyebrow">Delivery</p>
-            <h2 className="modal-dialog-title">Add phase</h2>
+            <p className="project-create-eyebrow">Milestones</p>
+            <h2 className="modal-dialog-title">Add milestone</h2>
             {hidePackageSelect && lockedPackage && (
               <p className="project-create-subtitle">
                 {PHASE_UI.forPhase} <strong>{lockedPackage.name}</strong>
@@ -521,7 +597,7 @@ function AddPhaseModal({
           <div className="project-create-panel form-stack">
             <div className="form-field">
               <label className="form-field__label" htmlFor="phase-name">
-                Phase name <span className="form-field__required">*</span>
+                Milestone name <span className="form-field__required">*</span>
               </label>
               <input
                 id="phase-name"
@@ -615,7 +691,7 @@ function AddPhaseModal({
           <div className="project-create-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
             <button type="submit" className="btn btn-primary project-create-footer__primary" disabled={busy}>
-              {busy ? 'Saving…' : 'Add phase'}
+              {busy ? 'Saving…' : 'Add milestone'}
             </button>
           </div>
         </form>
