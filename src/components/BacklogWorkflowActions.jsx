@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useSubmitLock } from '../hooks/useSubmitLock';
-import { normalizeBacklogType } from '../../lib/backlogConstants.js';
+import { isChangeRequestBacklogType } from '../../lib/backlogConstants.js';
 import { isAwaitingCrApproval, isLinkedToTask } from './BacklogTaskLink';
 
 /** CR approval and task creation for a backlog item that has no task yet. */
@@ -28,7 +28,7 @@ export default function BacklogWorkflowActions({ item, people = [], canManage, o
     return () => { live = false; };
   }, [promoting, item.project_id, people]);
 
-  const isCr = normalizeBacklogType(item.item_type) === 'cr';
+  const isCr = isChangeRequestBacklogType(item.item_type);
   const rejected = isCr && item.approval_status === 'rejected';
   if (rejected && item.status === 'closed') {
     return (

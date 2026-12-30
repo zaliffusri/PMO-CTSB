@@ -5,7 +5,7 @@
 import { templateForClassification } from '../lib/phaseConstants.js';
 import { EPBT_MODULES } from '../lib/epbtModules.js';
 import { ISSUE_CATEGORIES, incidentTypeForCategory } from '../lib/issueConstants.js';
-import { issueCategoryToBacklogType } from '../lib/backlogConstants.js';
+import { isChangeRequestBacklogType, issueCategoryToBacklogType } from '../lib/backlogConstants.js';
 import { backlogCategoryForIssue } from '../lib/issueWorkflow.js';
 import { nextBacklogRefNo } from '../lib/issueBacklogLink.js';
 import { suggestProjectShortCode } from '../lib/projectShortCode.js';
@@ -18,7 +18,7 @@ const PRIORITIES = ['low', 'medium', 'high', 'critical'];
 const CATEGORIES = ISSUE_CATEGORIES.map((c) => c.id);
 const INTAKE = ['helpdesk'];
 
-const BACKLOG_TYPES = ['inquiry', 'issue', 'bug_defect', 'cr', 'changes', 'golive'];
+const BACKLOG_TYPES = ['defect', 'data', 'access', 'change_request', 'report_check', 'data_analysis'];
 const BACKLOG_SOURCES = ['scope', 'cr', 'inquiry', 'recurring', 'manual'];
 const BACKLOG_STATUSES = ['open', 'in_progress', 'fixed', 'closed'];
 const BACKLOG_STATUS_WEIGHTS = [0.32, 0.28, 0.22, 0.18];
@@ -269,7 +269,7 @@ export async function seedBulkVolumeData(store, ctx) {
     });
     refs.push({ ref_no: refNo });
     const type = issue ? issueCategoryToBacklogType(issue.category) : pick(BACKLOG_TYPES);
-    const helpdeskCr = Boolean(issue) && type === 'cr';
+    const helpdeskCr = Boolean(issue) && isChangeRequestBacklogType(type);
     const status = pickWeighted(BACKLOG_STATUS_WEIGHTS, BACKLOG_STATUSES);
     const assignee = issue ? issue.assignee : teamPick(projectId);
     const title = issue ? issue.title : `${issueTitles[i % issueTitles.length]} (scope ${i + 1})`;
@@ -292,7 +292,7 @@ export async function seedBulkVolumeData(store, ctx) {
       external_ticket_ref: issue ? issue.externalRef : null,
       estimated_hours: estimated,
       actual_hours: actual,
-      approval_status: type === 'cr' ? (status === 'open' && !helpdeskCr ? 'pending' : 'approved') : null,
+      approval_status: isChangeRequestBacklogType(type) ? (status === 'open' && !helpdeskCr ? 'pending' : 'approved') : null,
     });
     const id = saved?.id ?? saved;
     backlogIds.push(id);

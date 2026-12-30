@@ -58,8 +58,8 @@ import { sendGenericNotificationEmail, sendIssueAssignedEmail, issueEmailDetails
 import {
   issueCategoryToBacklogType,
   issueCategoryToBacklogSource,
+  isChangeRequestBacklogType,
   normalizeBacklogStatus,
-  normalizeBacklogType,
   BACKLOG_PRIORITY_SET,
 } from '../lib/backlogConstants.js';
 import {
@@ -1136,16 +1136,16 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
   let freshBacklog = backlogs.find((b) => Number(b.id) === Number(backlog?.id)) || backlog;
   if (freshBacklog?.id && isChangeRequestIssue(issue)
     && !isBacklogWorkDone(normalizeBacklogStatus(freshBacklog.status))
-    && (normalizeBacklogType(freshBacklog.item_type) !== 'cr' || freshBacklog.approval_status !== 'approved')) {
+    && (!isChangeRequestBacklogType(freshBacklog.item_type) || freshBacklog.approval_status !== 'approved')) {
     const crPatch = {
-      item_type: 'cr',
+      item_type: 'change_request',
       approval_status: 'approved',
       approved_by_user_id: req.user.id,
       approved_at: new Date().toISOString(),
     };
     await store.updateBacklog(freshBacklog.id, crPatch);
     freshBacklog = { ...freshBacklog, ...crPatch };
-  } else if (freshBacklog?.id && normalizeBacklogType(freshBacklog.item_type) === 'cr' && !freshBacklog.approval_status) {
+  } else if (freshBacklog?.id && isChangeRequestBacklogType(freshBacklog.item_type) && !freshBacklog.approval_status) {
     const approval_status = freshBacklog.task_id ? 'approved' : 'pending';
     await store.updateBacklog(freshBacklog.id, { approval_status });
     freshBacklog = { ...freshBacklog, approval_status };

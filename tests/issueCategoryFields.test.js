@@ -69,7 +69,7 @@ describe('C360 ticket categories', () => {
     expect(issueDescriptionWithDetails(issue))
       .toBe('Butiran\n\nTujuan perubahan: Memudahkan semakan\nTarikh diperlukan: 15/01/2027');
     const payload = buildBacklogPayloadFromIssue(issue, 9);
-    expect(payload.item_type).toBe('cr');
+    expect(payload.item_type).toBe('change_request');
     expect(payload.description).toContain('Tujuan perubahan: Memudahkan semakan');
     expect(payload.description).toContain('[From helpdesk');
     expect(buildBacklogPayloadFromIssue({ id: 2, title: 'x', category: 'data' }, 9).description).toMatch(/^\[From helpdesk/);

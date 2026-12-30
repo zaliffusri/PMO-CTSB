@@ -5,6 +5,8 @@ import {
   BACKLOG_SOURCE_SET,
   BACKLOG_STATUS_SET,
   BACKLOG_PRIORITY_SET,
+  DEFAULT_BACKLOG_TYPE,
+  isChangeRequestBacklogType,
   normalizeBacklogStatus,
   normalizeBacklogType,
   backlogStatusLabel,
@@ -292,7 +294,10 @@ backlogsRouter.get('/', async (req, res) => {
         || (myPersonId != null && Number(b.assignee_person_id) === Number(myPersonId)));
     }
     if (status && status !== 'all') backlogs = backlogs.filter((b) => b.status === status);
-    if (itemType && itemType !== 'all') backlogs = backlogs.filter((b) => b.item_type === itemType);
+    if (itemType && itemType !== 'all') {
+      const wantedType = normalizeBacklogType(itemType);
+      backlogs = backlogs.filter((b) => normalizeBacklogType(b.item_type) === wantedType);
+    }
     if (source && source !== 'all') backlogs = backlogs.filter((b) => b.source === source);
     if (!backlogs?.length) return res.json([]);
 
@@ -445,9 +450,7 @@ backlogsRouter.post('/', async (req, res) => {
       project_id: projectId,
       title: String(body.title).trim(),
       description: body.description != null ? String(body.description) : null,
-      item_type: BACKLOG_TYPE_SET.has(body.item_type)
-        ? body.item_type
-        : normalizeBacklogType(body.item_type || 'inquiry'),
+      item_type: normalizeBacklogType(body.item_type || DEFAULT_BACKLOG_TYPE),
       source: BACKLOG_SOURCE_SET.has(body.source) ? body.source : 'manual',
       status: BACKLOG_STATUS_SET.has(body.status) ? body.status : 'open',
       priority: BACKLOG_PRIORITY_SET.has(body.priority) ? body.priority : 'medium',
@@ -546,7 +549,9 @@ backlogsRouter.put('/:id', async (req, res) => {
         : normalizeBacklogType(body.item_type);
       if (BACKLOG_TYPE_SET.has(nextType)) {
         patch.item_type = nextType;
-        if (nextType === 'cr' && !cur.approval_status) patch.approval_status = linkedTask ? 'approved' : 'pending';
+        if (isChangeRequestBacklogType(nextType) && !cur.approval_status) {
+          patch.approval_status = linkedTask ? 'approved' : 'pending';
+        }
       }
     }
     if (body.source != null && BACKLOG_SOURCE_SET.has(body.source)) patch.source = body.source;
@@ -615,7 +620,7 @@ backlogsRouter.put('/:id', async (req, res) => {
     }
   }
 
-  if (!isPmo && cur.issue_id && normalizeBacklogType(cur.item_type) === 'cr' && cur.approval_status !== 'approved') {
+  if (!isPmo && cur.issue_id && isChangeRequestBacklogType(cur.item_type) && cur.approval_status !== 'approved') {
     return res.status(403).json({ error: 'This change request is waiting for PMO approval.' });
   }
 
@@ -702,7 +707,7 @@ backlogsRouter.post('/:id/approve', async (req, res) => {
     if (!['approved', 'rejected'].includes(decision)) {
       return res.status(400).json({ error: 'decision must be approved or rejected' });
     }
-    if (normalizeBacklogType(item.item_type) !== 'cr') {
+    if (!isChangeRequestBacklogType(item.item_type)) {
       return res.status(400).json({ error: 'Only change requests need approval' });
     }
     if (item.task_id && await store.findProjectTaskById(item.task_id)) {
@@ -794,8 +799,7 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
     if (!canPromoteBacklogToTask(item)) {
       return res.status(400).json({ error: 'Closed backlog items cannot be promoted to a task' });
     }
-    const type = String(item.item_type || '').toLowerCase();
-    if (type === 'cr' && item.approval_status !== 'approved') {
+    if (isChangeRequestBacklogType(item.item_type) && item.approval_status !== 'approved') {
       return res.status(400).json({ error: 'Change requests must be approved before promoting to a task' });
     }
 

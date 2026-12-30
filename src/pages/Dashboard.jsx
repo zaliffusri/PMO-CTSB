@@ -11,7 +11,7 @@ import PageHeader from '../components/PageHeader';
 import WorkspaceBanner from '../components/WorkspaceBanner';
 import PageLoadingState from '../components/PageLoadingState';
 import PageLoadError from '../components/PageLoadError';
-import { OPEN_BACKLOG_STATUSES } from '../../lib/backlogConstants.js';
+import { isChangeRequestBacklogType, normalizeBacklogType, OPEN_BACKLOG_STATUSES } from '../../lib/backlogConstants.js';
 import { useLocale } from '../context/LocaleContext';
 import DashboardWeekFeed from '../components/DashboardWeekFeed';
 
@@ -107,8 +107,8 @@ export default function Dashboard() {
     if (serverHelpdeskStats) return serverHelpdeskStats;
     return {
       open: issues.filter((i) => OPEN_ISSUE_STATUSES.has(i.status)).length,
-      openCr: backlogs.filter((b) => b.item_type === 'cr' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-      openBugs: backlogs.filter((b) => ['bug', 'defect'].includes(b.item_type) && OPEN_BACKLOG_STATUSES.has(b.status)).length,
+      openCr: backlogs.filter((b) => isChangeRequestBacklogType(b.item_type) && OPEN_BACKLOG_STATUSES.has(b.status)).length,
+      openBugs: backlogs.filter((b) => normalizeBacklogType(b.item_type) === 'defect' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
       recurring: backlogs.filter((b) => b.item_type === 'recurring' || b.source === 'recurring').length,
     };
   }, [serverHelpdeskStats, issues, backlogs]);

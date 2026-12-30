@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { OPEN_BACKLOG_STATUSES } from '../lib/backlogConstants.js';
+import { isChangeRequestBacklogType, normalizeBacklogType, OPEN_BACKLOG_STATUSES } from '../lib/backlogConstants.js';
 
 const OPEN_ISSUE_STATUSES = new Set(['open', 'in_progress', 'waiting_agency']);
 
 function helpdeskStatsFrom(issues, backlogs) {
   return {
     open: issues.filter((i) => OPEN_ISSUE_STATUSES.has(i.status)).length,
-    openCr: backlogs.filter((b) => b.item_type === 'cr' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
-    openBugs: backlogs.filter((b) => ['bug', 'defect'].includes(b.item_type) && OPEN_BACKLOG_STATUSES.has(b.status)).length,
+    openCr: backlogs.filter((b) => isChangeRequestBacklogType(b.item_type) && OPEN_BACKLOG_STATUSES.has(b.status)).length,
+    openBugs: backlogs.filter((b) => normalizeBacklogType(b.item_type) === 'defect' && OPEN_BACKLOG_STATUSES.has(b.status)).length,
     recurring: backlogs.filter((b) => b.item_type === 'recurring' || b.source === 'recurring').length,
   };
 }

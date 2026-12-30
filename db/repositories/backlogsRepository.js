@@ -1,4 +1,9 @@
-import { normalizeBacklogStatus, normalizeBacklogType } from '../../lib/backlogConstants.js';
+import {
+  DEFAULT_BACKLOG_TYPE,
+  isChangeRequestBacklogType,
+  normalizeBacklogStatus,
+  normalizeBacklogType,
+} from '../../lib/backlogConstants.js';
 import { normalizeModuleCode } from '../../lib/epbtModules.js';
 import { cleanExternalTicketRef } from '../../lib/issueBacklogLink.js';
 import { nextId } from '../runtime/helpers.js';
@@ -118,7 +123,7 @@ export function createBacklogsRepository(ctx, getStore) {
         project_id: +row.project_id,
         title: String(row.title || '').trim(),
         description: row.description != null ? String(row.description) : null,
-        item_type: normalizeBacklogType(row.item_type || 'inquiry'),
+        item_type: normalizeBacklogType(row.item_type || DEFAULT_BACKLOG_TYPE),
         source: row.source || 'manual',
         status: normalizeBacklogStatus(row.status || 'open'),
         priority: row.priority || 'medium',
@@ -147,7 +152,7 @@ export function createBacklogsRepository(ctx, getStore) {
         created_at: now,
         updated_at: now,
         approval_status: row.approval_status
-          || (normalizeBacklogType(row.item_type || 'inquiry') === 'cr' ? 'pending' : null),
+          || (isChangeRequestBacklogType(row.item_type || DEFAULT_BACKLOG_TYPE) ? 'pending' : null),
         approved_by_user_id: row.approved_by_user_id ?? null,
         approved_at: row.approved_at ?? null,
         approval_note: row.approval_note ?? null,

@@ -39,7 +39,6 @@ import ProjectActivityFeed from '../components/ProjectActivityFeed';
 import ProjectHelpdeskPanel from '../components/ProjectHelpdeskPanel';
 import ProjectCalendarPanel from '../components/ProjectCalendarPanel';
 import ProjectDocumentsPanel from '../components/ProjectDocumentsPanel';
-import { earnedValueFromTasks } from '../../lib/earnedValue.js';
 import { RAID_ENABLED } from '../../lib/raidConstants.js';
 import { useLocale } from '../context/LocaleContext';
 
@@ -600,8 +599,6 @@ function ProjectDetail() {
     return rows;
   }, [project?.members, allPeople]);
 
-  const earnedValue = useMemo(() => earnedValueFromTasks(tasks), [tasks]);
-
   const workspaceTabs = useMemo(() => {
     const inPackage = (row) => !packageFilter || Number(row.work_package_id) === +packageFilter;
     const counts = {
@@ -786,12 +783,6 @@ function ProjectDetail() {
           <div className={`pmo-overview-kpi ${healthSignals.breached_tickets ? 'pmo-overview-kpi--warn' : ''}`} title={`${healthSignals.breached_tickets} SLA breached`}>
             <span className="pmo-overview-kpi-label">Open tickets</span>
             <span className="pmo-overview-kpi-value">{issuesLoading ? '…' : healthSignals.open_tickets}</span>
-          </div>
-          <div className="pmo-overview-kpi" title="Earned value from task hours">
-            <span className="pmo-overview-kpi-label">CPI / SPI</span>
-            <span className="pmo-overview-kpi-value">
-              {earnedValue.cpi != null ? earnedValue.cpi : '—'} / {earnedValue.spi != null ? earnedValue.spi : '—'}
-            </span>
           </div>
         </div>
 

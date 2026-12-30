@@ -187,8 +187,6 @@ export default function Reports() {
           <h2 className="pmo-report-card__title">{t('reports.earnedValue')}</h2>
           <p className="pmo-data-list__meta">
             PV {ev.planned_value_hours}h · EV {ev.earned_value_hours}h · AC {ev.actual_cost_hours}h
-            {ev.cpi != null ? ` · CPI ${ev.cpi}` : ''}
-            {ev.spi != null ? ` · SPI ${ev.spi}` : ''}
           </p>
         </section>
       </div>

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { backlogTaskHref } from '../../lib/backlogTaskLink.js';
 import { TASK_STATUS_LABELS } from '../../lib/taskStatus.js';
-import { normalizeBacklogType } from '../../lib/backlogConstants.js';
+import { isChangeRequestBacklogType } from '../../lib/backlogConstants.js';
 
 export function isLinkedToTask(item) {
   return Boolean(item?.task_id && item.task_status);
@@ -18,7 +18,7 @@ export function BacklogTaskLink({ item, onNavigate, children }) {
 }
 
 export function isAwaitingCrApproval(item) {
-  return Boolean(item?.issue_id) && normalizeBacklogType(item.item_type) === 'cr' && item.approval_status !== 'approved';
+  return Boolean(item?.issue_id) && isChangeRequestBacklogType(item.item_type) && item.approval_status !== 'approved';
 }
 
 export function backlogSlaText(item) {

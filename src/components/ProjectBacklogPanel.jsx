@@ -15,10 +15,12 @@ import {
   BACKLOG_SOURCES,
   BACKLOG_STATUSES,
   BACKLOG_PRIORITIES,
+  DEFAULT_BACKLOG_TYPE,
   OPEN_BACKLOG_STATUSES,
   backlogStatusLabel,
   backlogStatusTone,
   backlogTypeLabel,
+  isChangeRequestBacklogType,
   normalizeBacklogType,
 } from '../../lib/backlogConstants.js';
 import { ATTACHMENT_ACCEPT } from '../../lib/attachmentConstants.js';
@@ -47,7 +49,7 @@ function emptyBacklogForm(workPackageFilter = '') {
   return {
     title: '',
     description: '',
-    item_type: 'inquiry',
+    item_type: DEFAULT_BACKLOG_TYPE,
     module_code: 'XXX',
     menu: '',
     submenu: '',
@@ -158,9 +160,9 @@ export default function ProjectBacklogPanel({
     return {
       queued: queued.length,
       ready: scoped.filter(isReadyToClose).length,
-      cr: countOf('cr'),
-      bugs: countOf('bug_defect'),
-      changes: countOf('changes'),
+      cr: countOf('change_request'),
+      bugs: countOf('defect'),
+      changes: countOf('data'),
       estHours: Math.round(sumHours(queued, 'estimated_hours') * 10) / 10,
     };
   }, [scoped]);
@@ -281,9 +283,9 @@ export default function ProjectBacklogPanel({
             onClick: () => setFilterStage((s) => (s === 'queued' ? 'all' : 'queued')),
             className: filterStage === 'queued' ? 'kpi-strip-item--active' : '',
           },
-          { id: 'cr', label: 'Open CR', value: stats.cr, valueClass: 'pmo-stat-warning' },
-          { id: 'bugs', label: 'Open bugs', value: stats.bugs, valueClass: 'pmo-stat-danger' },
-          { id: 'changes', label: 'Open changes', value: stats.changes },
+          { id: 'cr', label: 'Permohonan perubahan', value: stats.cr, valueClass: 'pmo-stat-warning' },
+          { id: 'bugs', label: 'Lapor masalah sistem', value: stats.bugs, valueClass: 'pmo-stat-danger' },
+          { id: 'changes', label: 'Pembetulan data', value: stats.changes },
           { id: 'est', label: 'Est hours in backlog', value: formatHours(stats.estHours) },
           {
             id: 'ready',
@@ -400,7 +402,7 @@ export default function ProjectBacklogPanel({
                   ? moduleLabelForCode(moduleCode, epbtModules)
                   : '';
                 const linked = isLinkedToTask(item);
-                const crState = !linked && (item.status !== 'closed' || item.approval_status === 'rejected') && normalizeBacklogType(item.item_type) === 'cr'
+                const crState = !linked && (item.status !== 'closed' || item.approval_status === 'rejected') && isChangeRequestBacklogType(item.item_type)
                   ? (item.approval_status === 'approved' ? 'CR approved' : item.approval_status === 'rejected' ? 'CR rejected' : 'Awaiting CR approval')
                   : null;
 

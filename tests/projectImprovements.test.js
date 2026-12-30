@@ -123,12 +123,15 @@ describe('task tree and templates', () => {
 });
 
 describe('helpdesk to task', () => {
-  const bug = { id: 1, issue_id: 9, item_type: 'bug_defect', status: 'open' };
-  const cr = { ...bug, item_type: 'cr', approval_status: 'approved' };
+  const bug = { id: 1, issue_id: 9, item_type: 'defect', status: 'open' };
+  const cr = { ...bug, item_type: 'change_request', approval_status: 'approved' };
   it('keeps every other ticket in the backlog', () => {
-    for (const item_type of ['bug_defect', 'issue', 'inquiry', 'changes']) {
+    for (const item_type of ['defect', 'data', 'access', 'report_check', 'data_analysis', 'bug_defect']) {
       expect(shouldAutoCreateTask({ ...bug, item_type })).toBe(false);
     }
+  });
+  it('still treats a leftover cr type as a change request', () => {
+    expect(shouldAutoCreateTask({ ...cr, item_type: 'cr' })).toBe(true);
   });
   it('sends change requests to a task', () => {
     expect(shouldAutoCreateTask(cr)).toBe(true);
