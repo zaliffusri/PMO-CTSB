@@ -272,6 +272,7 @@ export default function Issues() {
           onOpenResolve={m.openResolve}
           onOpenEscalate={m.openEscalate}
           onPromoteToBacklog={m.promoteToBacklog}
+          onDeleteIssue={m.deleteIssue}
           canResolve={canResolve}
           canEscalate={canEscalate}
         />

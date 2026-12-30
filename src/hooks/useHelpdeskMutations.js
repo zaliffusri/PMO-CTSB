@@ -254,6 +254,26 @@ export function useHelpdeskMutations({
     });
   }, [promoteIssue, promoteProjectId, promoteAssignee, run, closeIssue, setIssues]);
 
+  const deleteIssue = useCallback(async (issue) => {
+    if (!issue?.id) return false;
+    const label = issue.ticket_no ? `${issue.ticket_no}: ${issue.title}` : issue.title;
+    if (!confirm(`Delete ticket "${label}"?\n\nThis permanently removes the ticket, its comments, attachments and notifications.`)) {
+      return false;
+    }
+    let deleted = false;
+    await run(async () => {
+      try {
+        await api.issues.delete(issue.id);
+        setIssues((prev) => prev.filter((row) => Number(row.id) !== Number(issue.id)));
+        closeIssue?.();
+        deleted = true;
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+    return deleted;
+  }, [run, closeIssue, setIssues]);
+
   const submitCreate = useCallback(async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return;
@@ -334,6 +354,7 @@ export function useHelpdeskMutations({
     openResolve,
     confirmResolve,
     patchIssue,
+    deleteIssue,
     runImportEticket,
   };
 }

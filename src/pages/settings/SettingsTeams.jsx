@@ -74,14 +74,15 @@ export default function SettingsTeams() {
               disabled={saving || !status.url_set}
               onChange={(e) => save(
                 { enabled: e.target.checked },
-                e.target.checked ? 'Work notifications now go to Teams.' : 'Work notifications now go by email.',
+                e.target.checked ? 'Work notifications now go to Teams.' : 'Work notifications now stay in the PMO bell.',
               )}
             />
-            Send work notifications to Teams instead of email
+            Send work notifications to Teams
           </label>
           <p className="helpdesk-settings__hint">
-            Each person gets a private message for assigned work, tickets to close and SLA alerts.
-            Routine status changes stay in the PMO bell. Client feedback and calendar invites still use email.
+            After a ticket is assigned, the assignee gets a Teams message and a PMO notification.
+            Tickets with no assignee send nothing. Routine status changes stay in the PMO bell.
+            Client feedback and calendar invites still use email.
           </p>
         </div>
 

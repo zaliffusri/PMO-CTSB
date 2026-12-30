@@ -131,9 +131,10 @@ describe('notification routing', () => {
     expect(sendMail).not.toHaveBeenCalled();
   });
 
-  it('uses email while Teams is off', async () => {
+  it('does not email staff while Teams is off', async () => {
     getSettings.mockResolvedValue({ ...SMTP, teams_notify: { enabled: false, url: MAIN } });
-    await sendGenericNotificationEmail({ to: 'aina@test.local', subject: 'S', heading: 'Work', quiet: true });
-    expect(sendMail).toHaveBeenCalledTimes(1);
+    await expect(sendGenericNotificationEmail({ to: 'aina@test.local', subject: 'S', heading: 'Work', quiet: true }))
+      .resolves.toEqual({ sent: false, reason: 'teams_off' });
+    expect(sendMail).not.toHaveBeenCalled();
   });
 });

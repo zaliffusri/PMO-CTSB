@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { store } from '../db/store.js';
-import { isMailerConfigured, isTeamsNotifyEnabled, sendAssignmentEmail } from '../lib/mailer.js';
+import { isTeamsNotifyEnabled, sendAssignmentEmail } from '../lib/mailer.js';
 import { notifyPersonInApp } from '../lib/notifyUser.js';
 import { normalizeProjectAssignmentRole, PROJECT_ASSIGNMENT_ROLES } from '../lib/projectConstants.js';
 import { canCreateProject } from '../lib/permissions.js';
@@ -51,8 +51,7 @@ async function resolveAssigneeEmail(person) {
 
 /** @returns {'sent'|'no_recipient'|'smtp_not_configured'|'failed'} */
 async function notifyAssignmentEmail({ person, project, roleInProject, actorName, action }) {
-  if (!(await isTeamsNotifyEnabled()) && !(await isMailerConfigured())) {
-    console.warn('assignments: SMTP not configured; assignment email skipped');
+  if (!(await isTeamsNotifyEnabled())) {
     return 'smtp_not_configured';
   }
   const recipient = await resolveAssigneeEmail(person);
@@ -64,7 +63,7 @@ async function notifyAssignmentEmail({ person, project, roleInProject, actorName
     return 'no_recipient';
   }
   try {
-    await sendAssignmentEmail({
+    const result = await sendAssignmentEmail({
       to: recipient,
       personName: person?.name,
       projectName: project?.name || String(project?.id || ''),
@@ -73,7 +72,7 @@ async function notifyAssignmentEmail({ person, project, roleInProject, actorName
       assignedBy: actorName,
       action,
     });
-    console.info(`assignments: assignment email sent to ${recipient}`);
+    if (!result?.sent) return result?.reason === 'teams_off' ? 'smtp_not_configured' : 'failed';
     return 'sent';
   } catch (e) {
     console.warn(`assignments: failed to send notification email (${e.message})`);

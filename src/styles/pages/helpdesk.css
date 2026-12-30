@@ -151,6 +151,8 @@
 }
 .entity-attachments__error { color: var(--danger); }
 .helpdesk-empty { padding: 2rem; text-align: center; color: var(--text-muted); }
+.helpdesk-delete { margin-right: auto; color: var(--danger); }
+.helpdesk-delete:hover { color: var(--danger); }
 .helpdesk-ticket { font-family: var(--font-mono); font-size: 0.8rem; font-weight: 700; color: var(--accent); white-space: nowrap; }
 .helpdesk-title { font-weight: 600; }
 .helpdesk-select { min-width: 0; width: 100%; padding: 0.35rem 0.5rem; font-size: 0.82rem; }

@@ -42,6 +42,7 @@ export default function HelpdeskIssueDetail({
   onOpenResolve,
   onOpenEscalate,
   onPromoteToBacklog,
+  onDeleteIssue,
   canResolve,
   canEscalate,
 }) {
@@ -502,8 +503,18 @@ export default function HelpdeskIssueDetail({
             canComment={Boolean(issue.can_comment)}
           />
         </div>
-        {(canResolve(issue) || canEscalate(issue) || issue.can_promote_backlog || linked) && (
+        {(mayAssign || canResolve(issue) || canEscalate(issue) || issue.can_promote_backlog || linked) && (
         <div className="project-create-footer">
+          {mayAssign && (
+            <button
+              type="button"
+              className="btn btn-ghost helpdesk-delete"
+              onClick={() => onDeleteIssue?.(issue)}
+              disabled={saving}
+            >
+              Delete ticket
+            </button>
+          )}
           {canResolve(issue) && (
             <button type="button" className="btn btn-secondary" onClick={() => runAction(onOpenResolve)} disabled={saving}>
               Mark solved

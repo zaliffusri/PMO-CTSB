@@ -253,6 +253,7 @@ export const api = {
     get: (id) => request(`/issues/${id}`),
     create: (body) => request('/issues', { method: 'POST', body: JSON.stringify(body) }),
     update: (id, body) => request(`/issues/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    delete: (id) => request(`/issues/${id}`, { method: 'DELETE' }),
     escalate: (id, body) => request(`/issues/${id}/escalate`, { method: 'POST', body: JSON.stringify(body || {}) }),
     resolve: (id, body) => request(`/issues/${id}/resolve`, { method: 'POST', body: JSON.stringify(body || {}) }),
     promoteToBacklog: (id, body) => request(`/issues/${id}/promote-backlog`, { method: 'POST', body: JSON.stringify(body || {}) }),

@@ -16,7 +16,7 @@ import {
   parseBillable,
 } from '../../lib/osticketMap.js';
 import { nextId } from '../runtime/helpers.js';
-import { isDbMode, dbSelect, dbInsert, dbUpdate, dbUpdateWhere, requireSupabase } from '../runtime/query.js';
+import { isDbMode, dbSelect, dbInsert, dbUpdate, dbUpdateWhere, dbDelete, dbDeleteWhere, requireSupabase } from '../runtime/query.js';
 
 const ISSUE_PAGE_SIZE = 1000;
 
@@ -308,6 +308,46 @@ export function createIssuesRepository(ctx, getStore) {
       }
       const saved = await dbUpdate('issues_app', +id, next);
       return Boolean(saved);
+    },
+
+    async deleteIssue(id) {
+      const issueId = Number(id);
+      if (!Number.isFinite(issueId)) return false;
+
+      if (!isDbMode()) {
+        const data = getData();
+        if (!data.issues) return false;
+        const i = data.issues.findIndex((row) => Number(row.id) === issueId);
+        if (i === -1) return false;
+        data.issues.splice(i, 1);
+        if (data.attachments) {
+          data.attachments = data.attachments.filter(
+            (a) => !(String(a.entity_type) === 'issue' && Number(a.entity_id) === issueId),
+          );
+        }
+        if (data.notifications) {
+          data.notifications = data.notifications.filter(
+            (n) => !(String(n.entity_type) === 'issue' && Number(n.entity_id) === issueId),
+          );
+        }
+        save();
+        return true;
+      }
+
+      const existing = await dbSelect('issues_app', { filters: { id: issueId }, maybeSingle: true });
+      if (!existing) return false;
+      try {
+        await dbDeleteWhere('attachments_app', { entity_type: 'issue', entity_id: issueId });
+      } catch (e) {
+        console.warn('deleteIssue attachments cleanup:', e?.message || e);
+      }
+      try {
+        await dbDeleteWhere('notifications_app', { entity_type: 'issue', entity_id: issueId });
+      } catch (e) {
+        console.warn('deleteIssue notifications cleanup:', e?.message || e);
+      }
+      await dbDelete('issues_app', issueId);
+      return true;
     },
   };
 }

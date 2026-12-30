@@ -341,9 +341,9 @@ function ProjectDetail() {
         if (en && en !== 'sent') {
           const hint = {
             no_recipient:
-              'Saved. No notification email: add an email for this person on Team, or use the same name as their system user account.',
-            smtp_not_configured: 'Saved. Email is not available until SMTP is configured on the server.',
-            failed: 'Saved, but the notification could not be sent. Ask an admin to check Settings → Teams notifications or Email.',
+              'Saved. No Teams message: add an email for this person on Team, or use the same name as their system user account.',
+            smtp_not_configured: 'Saved. Teams notifications are off, so only the PMO bell was used.',
+            failed: 'Saved, but the Teams notification could not be sent. Ask an admin to check Settings → Teams notifications.',
           }[en];
           if (hint) alert(hint);
         }

@@ -78,6 +78,7 @@ import { createIssueSchema, promoteBacklogSchema } from '../lib/validationSchema
 import { copyAttachments } from '../lib/attachmentCopy.js';
 import { enrichIssues } from '../lib/issueListEnrich.js';
 import { issueTicketNo } from '../lib/issueTicketNo.js';
+import { deleteAttachmentFile } from '../lib/attachmentStorage.js';
 
 export const issuesRouter = Router();
 
@@ -185,17 +186,22 @@ function issueEmailContent(issue, id, { recipientName, heading, intro, tone }) {
 async function notifyLeaders(issue, id, { actorUserId, type, title, body, emailSubject, emailIntro }) {
   const stored = type === 'issue_new' ? null : await loadIssueById(id);
   const leaders = await loadHelpdeskLeaders(store, stored);
-  for (const leader of leaders) {
-    if (Number(leader.id) === Number(actorUserId)) continue;
-    await notifyInApp({
-      user_id: leader.id,
-      type,
-      title,
-      body,
-      link: `/helpdesk?issue=${id}`,
-      entity_type: 'issue',
-      entity_id: id,
-    });
+  // One email at a time used to add several seconds per leader and trip the Vercel timeout.
+  await Promise.all(leaders.map(async (leader) => {
+    if (Number(leader.id) === Number(actorUserId)) return;
+    try {
+      await notifyInApp({
+        user_id: leader.id,
+        type,
+        title,
+        body,
+        link: `/helpdesk?issue=${id}`,
+        entity_type: 'issue',
+        entity_id: id,
+      });
+    } catch (e) {
+      console.warn('issue leader notice:', e?.message || e);
+    }
     if (leader.email) {
       await sendGenericNotificationEmail({
         to: leader.email,
@@ -208,7 +214,7 @@ async function notifyLeaders(issue, id, { actorUserId, type, title, body, emailS
         }),
       }).catch((e) => console.warn('issue leader email:', e.message));
     }
-  }
+  }));
 }
 
 async function notifyAssigneeWork(issue, id, { actorUserId, title, body, emailSubject, emailIntro, quiet = false }) {
@@ -346,6 +352,41 @@ issuesRouter.get('/:id', async (req, res) => {
   const issue = await loadVisibleIssue(req, res);
   if (!issue) return;
   res.json(await enrichIssue(issue, req.user));
+});
+
+issuesRouter.delete('/:id', async (req, res) => {
+  if (!canAssignIssues(req.user)) {
+    return res.status(403).json({ error: 'Only the helpdesk leader can delete tickets' });
+  }
+  const issue = await loadVisibleIssue(req, res);
+  if (!issue) return;
+
+  const linked = await store.findBacklogByIssueId(issue.id);
+  if (linked) {
+    return res.status(409).json({
+      error: `This ticket is linked to backlog ${linked.ref_no || linked.id}. Delete the backlog item first.`,
+    });
+  }
+
+  const attachments = await store.listAttachments('issue', issue.id).catch(() => []);
+  for (const att of attachments || []) {
+    if (att?.kind === 'file' && att.storage_path) {
+      await deleteAttachmentFile(att.storage_path).catch((e) => {
+        console.warn('delete issue file:', e?.message || e);
+      });
+    }
+  }
+
+  const removed = await store.deleteIssue(issue.id);
+  if (!removed) return res.status(404).json({ error: 'Issue not found' });
+
+  await store.appendAuditLog(req.user, {
+    action: 'delete',
+    target_type: 'issue',
+    target_id: issue.id,
+    summary: `Deleted ticket ${issueTicketNo(issue)}: ${issue.title}`,
+  });
+  res.json({ ok: true, id: issue.id });
 });
 
 async function issueTimeline(issue) {
@@ -557,23 +598,18 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
     summary: `Created issue ${issue.ticket_no} (${issue.support_level})`,
   });
 
-  if (issue.assignee_person_id) {
-    await notifyAssignee(issue, issue.assignee_person_id, req.user.name, id);
-  } else {
-    await notifyLeaders(issue, id, {
-      actorUserId: req.user.id,
-      type: 'issue_new',
-      title: `New ticket ${issue.ticket_no} needs assignment`,
-      body: issue.title,
-      emailSubject: `C360 Helpdesk: ${issue.ticket_no} needs assignment`,
-      emailIntro: 'A client ticket was logged and needs a team member assigned.',
-    });
-  }
+  // Unassigned tickets stay quiet. The assignee is notified only after someone is assigned.
+  Promise.resolve()
+    .then(async () => {
+      if (issue.assignee_person_id) {
+        await notifyAssignee(issue, issue.assignee_person_id, req.user.name, id);
+      }
+      await tryLinkIssueToBacklogByRef(store, id);
+      try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
+    })
+    .catch((e) => console.warn('issue create side-effects:', e?.message || e));
 
-  await tryLinkIssueToBacklogByRef(store, id);
-
-  try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
-  res.status(201).json(await enrichIssue(await loadIssueById(id), req.user));
+  res.status(201).json(issue);
 });
 
 issuesRouter.put('/:id', async (req, res) => {
@@ -873,40 +909,6 @@ issuesRouter.put('/:id', async (req, res) => {
 
   const issue = await enrichIssue(await loadIssueById(id), req.user);
 
-  if (assigneeChanged) {
-    await notifyAssignee(issue, patch.assignee_person_id, req.user.name, id);
-  }
-
-  if (reopenedWork) {
-    await notifyLinkedBacklogAssignee(
-      store,
-      { ...reopenedWork, project_name: issue.project_name },
-      issue,
-      { actorUser: req.user, reopened: true },
-    );
-  } else if (patch.status && patch.status !== existing.status) {
-    await notifyAssigneeWork(issue, id, {
-      actorUserId: req.user.id,
-      quiet: !rework,
-      title: `${issue.ticket_no} → ${issueStatusLabel(patch.status)}`,
-      body: issue.title,
-      emailSubject: `C360 Helpdesk: ${issue.ticket_no} status updated`,
-      emailIntro: patch.status === 'closed'
-        ? 'This ticket has been reviewed and closed.'
-        : `Ticket status is now ${issueStatusLabel(patch.status)}. This work needs your action.`,
-    });
-    if (patch.status === 'resolved') {
-      await notifyLeaders(issue, id, {
-        actorUserId: req.user.id,
-        type: 'issue_status',
-        title: `${issue.ticket_no} → ${issueStatusLabel(patch.status)}`,
-        body: issue.title,
-        emailSubject: `C360 Helpdesk: ${issue.ticket_no} → ${issueStatusLabel(patch.status)}`,
-        emailIntro: `Ticket status is now ${issueStatusLabel(patch.status)}. Please review and close it.`,
-      });
-    }
-  }
-
   await store.appendAuditLog(req.user, {
     action: 'update',
     target_type: 'issue',
@@ -914,7 +916,45 @@ issuesRouter.put('/:id', async (req, res) => {
     summary: `Updated issue ${issue.ticket_no}`,
   });
 
-  try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
+  Promise.resolve()
+    .then(async () => {
+      if (assigneeChanged) {
+        await notifyAssignee(issue, patch.assignee_person_id, req.user.name, id);
+      }
+
+      if (reopenedWork) {
+        await notifyLinkedBacklogAssignee(
+          store,
+          { ...reopenedWork, project_name: issue.project_name },
+          issue,
+          { actorUser: req.user, reopened: true },
+        );
+      } else if (patch.status && patch.status !== existing.status) {
+        await notifyAssigneeWork(issue, id, {
+          actorUserId: req.user.id,
+          quiet: !rework,
+          title: `${issue.ticket_no} → ${issueStatusLabel(patch.status)}`,
+          body: issue.title,
+          emailSubject: `C360 Helpdesk: ${issue.ticket_no} status updated`,
+          emailIntro: patch.status === 'closed'
+            ? 'This ticket has been reviewed and closed.'
+            : `Ticket status is now ${issueStatusLabel(patch.status)}. This work needs your action.`,
+        });
+        if (patch.status === 'resolved') {
+          await notifyLeaders(issue, id, {
+            actorUserId: req.user.id,
+            type: 'issue_status',
+            title: `${issue.ticket_no} → ${issueStatusLabel(patch.status)}`,
+            body: issue.title,
+            emailSubject: `C360 Helpdesk: ${issue.ticket_no} → ${issueStatusLabel(patch.status)}`,
+            emailIntro: `Ticket status is now ${issueStatusLabel(patch.status)}. Please review and close it.`,
+          });
+        }
+      }
+      try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
+    })
+    .catch((e) => console.warn('issue update side-effects:', e?.message || e));
+
   res.json(issue);
 });
 
@@ -962,14 +1002,15 @@ issuesRouter.post('/:id/escalate', async (req, res) => {
   await store.updateIssue(id, escalatePatch);
 
   const issue = await enrichIssue(await loadIssueById(id), req.user);
-  await notifyAssignee(issue, assigneeId, req.user.name, id);
-
   await store.appendAuditLog(req.user, {
     action: 'escalate',
     target_type: 'issue',
     target_id: id,
     summary: `Escalated ${issue.ticket_no} from ${prevLevel} to ${nextLevel}`,
   });
+  Promise.resolve()
+    .then(() => notifyAssignee(issue, assigneeId, req.user.name, id))
+    .catch((e) => console.warn('issue escalate side-effects:', e?.message || e));
 
   try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
   res.json(issue);
@@ -1009,20 +1050,22 @@ issuesRouter.post('/:id/resolve', async (req, res) => {
   });
 
   const issue = await enrichIssue(await loadIssueById(id), req.user);
-  await notifyLeaders(issue, id, {
-    actorUserId: req.user.id,
-    type: 'issue_status',
-    title: `${issue.ticket_no} → ${issueStatusLabel('resolved')}`,
-    body: issue.title,
-    emailSubject: `C360 Helpdesk: ${issue.ticket_no} → ${issueStatusLabel('resolved')}`,
-    emailIntro: 'The assignee marked this ticket solved. Please review and close it.',
-  });
   await store.appendAuditLog(req.user, {
     action: 'resolve',
     target_type: 'issue',
     target_id: id,
     summary: `Resolved ${issue.ticket_no} at ${level} via ${method}`,
   });
+  Promise.resolve()
+    .then(() => notifyLeaders(issue, id, {
+      actorUserId: req.user.id,
+      type: 'issue_status',
+      title: `${issue.ticket_no} → ${issueStatusLabel('resolved')}`,
+      body: issue.title,
+      emailSubject: `C360 Helpdesk: ${issue.ticket_no} → ${issueStatusLabel('resolved')}`,
+      emailIntro: 'The assignee marked this ticket solved. Please review and close it.',
+    }))
+    .catch((e) => console.warn('issue resolve side-effects:', e?.message || e));
 
   try { await store.persistToSupabase(); } catch (e) { console.warn('persist:', e.message); }
   res.json(issue);

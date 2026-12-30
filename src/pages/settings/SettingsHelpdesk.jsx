@@ -189,7 +189,7 @@ export default function SettingsHelpdesk() {
               </div>
               <label className="helpdesk-check">
                 <input type="checkbox" checked={draft.alerts.email} onChange={(e) => nested('alerts', { email: e.target.checked })} />
-                Also send SLA alerts to Teams, or by email when Teams is off
+                Also send SLA alerts to Teams
               </label>
             </>
           )}
@@ -198,8 +198,8 @@ export default function SettingsHelpdesk() {
         <div className="settings-panel__section">
           <h3 className="settings-panel__section-title">Helpdesk leaders</h3>
           <p className="helpdesk-settings__hint">
-            Selected leaders receive new-ticket notifications. Follow-ups go to the leader who assigned the ticket.
-            If none are selected, PMO users are notified.
+            New tickets with no assignee do not notify anyone. After assignment, follow-ups go to the leader who assigned the ticket.
+            If none are selected, PMO users are used for those follow-ups.
           </p>
           {leaders.map((u) => (
             <label key={u.id} className="helpdesk-check">
