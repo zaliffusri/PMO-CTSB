@@ -69,8 +69,12 @@ async function createUserSession(user) {
   return { token, expires_at: expires };
 }
 
+/** First-time setup only: this route needs no login, so it must close once any user exists. */
 authRouter.post('/register-admin', async (req, res) => {
   try {
+    if ((await store.listUsers()).length > 0) {
+      return res.status(403).json({ error: 'Setup is already complete. Ask an admin to add your account.' });
+    }
     const { name, email, password } = req.body || {};
     if (!name || !email || !password) {
       return res.status(400).json({ error: 'name, email, and password are required' });
