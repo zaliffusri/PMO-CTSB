@@ -19,7 +19,7 @@ describe('buildPromotedTaskFields', () => {
     expect(fields.estimated_hours).toBe(20);
     expect(fields.actual_hours).toBe(16);
     expect(fields.status).toBe('ongoing');
-    expect(fields.progress_percent).toBe(90);
+    expect(fields.progress_percent).toBe(0);
     expect(fields.planned_start_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(fields.planned_end_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(fields.actual_start_date).toBe(fields.planned_start_date);

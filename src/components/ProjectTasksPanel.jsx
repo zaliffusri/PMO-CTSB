@@ -7,7 +7,8 @@ import UiEmptyState from './UiEmptyState';
 import KpiStrip from './KpiStrip';
 import DataListShell from './DataListShell';
 import HoursField from './HoursField';
-import { formatProjectDate, todayIso, daysUntilDate, isTaskOverdue, isTaskStalled, weightedProgress } from '../../lib/pmoMetrics.js';
+import { formatProjectDate, todayIso, daysUntilDate, isTaskOverdue, isTaskStalled } from '../../lib/pmoMetrics.js';
+import { TASK_STATUS_IDS, TASK_STATUS_LABELS, normalizeTaskStatus, taskStatusLabel } from '../../lib/taskStatus.js';
 import { canContributeToProject, canUpdateTask } from '../../lib/projectAccess.js';
 import { backlogStatusLabel } from '../../lib/backlogConstants.js';
 import { orderTaskTree } from '../../lib/taskTree.js';
@@ -25,7 +26,7 @@ const SORT_OPTIONS = [
   { id: 'name', label: 'Name' },
 ];
 
-const STATUS_ORDER = { new: 0, ongoing: 1, done: 2 };
+const STATUS_ORDER = { new: 0, ongoing: 1, on_hold: 2, done: 3 };
 
 const EMPTY_ADD_DRAFT = {
   kind: 'task',
@@ -62,20 +63,8 @@ function taskDueMeta(t) {
 }
 
 function TaskStatusBadge({ status }) {
-  const s = String(status || 'new').toLowerCase();
-  return <span className={`project-task-status project-task-status--${s}`}>{s}</span>;
-}
-
-function TaskProgressBar({ value }) {
-  const v = Math.min(100, Math.max(0, Number(value) || 0));
-  return (
-    <div className="project-task-progress project-task-progress--readonly">
-      <div className="pmo-progress-bar project-task-progress__track" aria-hidden>
-        <div className="pmo-progress-fill" style={{ width: `${v}%` }} />
-      </div>
-      <span className="project-task-progress__value">{v}%</span>
-    </div>
-  );
+  const s = normalizeTaskStatus({ status });
+  return <span className={`project-task-status project-task-status--${s}`}>{taskStatusLabel(s)}</span>;
 }
 
 function openProps(onOpen) {
@@ -232,11 +221,11 @@ export default function ProjectTasksPanel({
     return {
       total: leafTasks.length,
       groups: taskGroups.length,
-      new: leafTasks.filter((t) => (t.status || 'new') === 'new').length,
-      ongoing: leafTasks.filter((t) => t.status === 'ongoing').length,
-      done: leafTasks.filter((t) => t.status === 'done').length,
+      new: leafTasks.filter((t) => normalizeTaskStatus(t) === 'new').length,
+      ongoing: leafTasks.filter((t) => normalizeTaskStatus(t) === 'ongoing').length,
+      onHold: leafTasks.filter((t) => normalizeTaskStatus(t) === 'on_hold').length,
+      done: leafTasks.filter((t) => normalizeTaskStatus(t) === 'done').length,
       overdue: leafTasks.filter((t) => isTaskOverdue(t, today)).length,
-      avgProgress: weightedProgress(leafTasks),
       estHours: Math.round(sumHours(leafTasks, 'estimated_hours') * 10) / 10,
       actHours: Math.round(sumHours(leafTasks, 'actual_hours') * 10) / 10,
     };
@@ -323,7 +312,7 @@ export default function ProjectTasksPanel({
       const today = todayIso();
       const matches = (t) => (statusFilter === 'overdue'
         ? isTaskOverdue(t, today)
-        : String(t.status || 'new') === statusFilter);
+        : normalizeTaskStatus(t) === statusFilter);
       const matchingIds = new Set(
         list.filter((t) => t.task_kind !== 'group' && matches(t)).map((t) => t.parent_id || t.id),
       );
@@ -353,8 +342,8 @@ export default function ProjectTasksPanel({
     sorted.sort((a, b) => {
       if (sortBy === 'name') return String(a.name).localeCompare(String(b.name));
       if (sortBy === 'status') {
-        const sa = STATUS_ORDER[String(a.status || 'new')] ?? 9;
-        const sb = STATUS_ORDER[String(b.status || 'new')] ?? 9;
+        const sa = STATUS_ORDER[normalizeTaskStatus(a)] ?? 9;
+        const sb = STATUS_ORDER[normalizeTaskStatus(b)] ?? 9;
         return sa - sb || String(a.name).localeCompare(String(b.name));
       }
       const da = a.planned_end_date || '9999';
@@ -502,8 +491,7 @@ export default function ProjectTasksPanel({
   const groupChildStats = (groupId) => {
     const kids = leafTasks.filter((t) => Number(t.parent_id) === Number(groupId));
     const done = kids.filter((t) => t.status === 'done').length;
-    const progress = weightedProgress(kids);
-    return { count: kids.length, done, progress };
+    return { count: kids.length, done };
   };
 
   const timerRunning = (t) => Number(activeTimer?.task_id) === Number(t.id);
@@ -539,75 +527,58 @@ export default function ProjectTasksPanel({
         className={`project-task-row pmo-click-row ${isGroup ? 'project-task-row--group' : ''} ${isChild ? 'project-task-row--child' : ''} ${due?.tone === 'danger' ? 'project-task-row--overdue' : ''}`}
         {...openProps(() => setOpenTaskId(t.id))}
       >
-        <td className="project-task-row__name pmo-data-list__primary">
+        <td className="pmo-data-list__primary">
           <div className="project-task-row__name-inner">
-          {isGroup && (
-            <button
-              type="button"
-              className="project-task-group-toggle"
-              onClick={(e) => { e.stopPropagation(); toggleGroup(t.id); }}
-              aria-expanded={!collapsed}
-              aria-label={collapsed ? `Expand ${t.name}` : `Collapse ${t.name}`}
-            >
-              <span className="project-task-group-toggle__icon">{collapsed ? '▸' : '▾'}</span>
-            </button>
-          )}
-          <div className="project-task-name-block">
-            {isGroup ? (
-              <>
-                <span className="project-task-name project-task-name--group">{t.name}</span>
-                <span className="project-task-group-meta">
-                  {gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done
-                </span>
-              </>
-            ) : (
-              <>
-                {isChild && sortBy !== 'group' && <span className="project-task-parent-label">{t.parent_name || 'Group'}</span>}
-                <span className="project-task-name">{t.name}</span>
-                {t.predecessor_name && <span className="project-task-muted">After: {t.predecessor_name}</span>}
-                <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />
-                {timerRunning(t) && <span className="project-task-running">Timer running · {timerLabel()}</span>}
-              </>
+            {isGroup && (
+              <button
+                type="button"
+                className="project-task-group-toggle"
+                onClick={(e) => { e.stopPropagation(); toggleGroup(t.id); }}
+                aria-expanded={!collapsed}
+                aria-label={collapsed ? `Expand ${t.name}` : `Collapse ${t.name}`}
+              >
+                <span className="project-task-group-toggle__icon">{collapsed ? '▸' : '▾'}</span>
+              </button>
             )}
-          </div>
+            <div className="project-task-name-block">
+              {isGroup ? (
+                <>
+                  <span className="project-task-name project-task-name--group">{t.name}</span>
+                  <span className="pmo-data-list__meta">
+                    {gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done
+                  </span>
+                </>
+              ) : (
+                <>
+                  {isChild && sortBy !== 'group' && <span className="pmo-data-list__meta">{t.parent_name || 'Group'}</span>}
+                  <span className="project-task-name">{t.name}</span>
+                  {t.predecessor_name && <span className="pmo-data-list__meta">After: {t.predecessor_name}</span>}
+                  <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />
+                  {timerRunning(t) && <span className="project-task-running">Timer running · {timerLabel()}</span>}
+                </>
+              )}
+            </div>
           </div>
         </td>
         {workPackages.length > 0 && (
           <td className="hide-mobile">
-            {isGroup || !t.work_package_name ? <span className="project-task-muted">—</span> : t.work_package_name}
+            {isGroup || !t.work_package_name ? '—' : t.work_package_name}
           </td>
         )}
-        <td>
-          {isGroup ? <span className="project-task-muted">—</span>
-            : t.assignee_name || <span className="project-task-muted">Unassigned</span>}
+        <td className="project-task-assignee">
+          {isGroup ? '—' : (t.assignee_name || <span className="pmo-table-muted">Unassigned</span>)}
         </td>
         <td>
-          {isGroup ? <span className="project-task-muted">Group</span> : <TaskStatusBadge status={t.status} />}
+          {isGroup ? <span className="pmo-table-muted">Group</span> : <TaskStatusBadge status={t.status} />}
         </td>
         <td className="project-task-dates hide-mobile">
-          <div className="project-task-dates__range">
-            <span>{formatProjectDate(t.planned_start_date) || '—'}</span>
-            <span className="project-task-dates__sep">→</span>
-            <span>{formatProjectDate(t.planned_end_date) || '—'}</span>
-          </div>
+          <span className="project-task-dates__range">
+            {formatProjectDate(t.planned_start_date) || '—'} → {formatProjectDate(t.planned_end_date) || '—'}
+          </span>
           {due && due.tone !== 'ok' && <span className={`project-task-due project-task-due--${due.tone}`}>{due.label}</span>}
         </td>
-        <td className="project-task-dates project-task-dates--muted hide-lg">
-          {isGroup ? (
-            <span className="project-task-muted">—</span>
-          ) : (
-            <div className="project-task-dates__range">
-              <span>{formatProjectDate(t.actual_start_date) || '—'}</span>
-              <span className="project-task-dates__sep">→</span>
-              <span>{formatProjectDate(t.actual_end_date) || '—'}</span>
-            </div>
-          )}
-        </td>
         <td className="project-task-hours">
-          <HoursField estimated={t.estimated_hours} actual={t.actual_hours} readOnly compact />
-        </td>
-        <td>
-          <TaskProgressBar value={isGroup ? gStats?.progress : t.progress_percent} />
+          {isGroup ? '—' : <HoursField estimated={t.estimated_hours} actual={t.actual_hours} readOnly />}
         </td>
       </tr>
     );
@@ -645,7 +616,6 @@ export default function ProjectTasksPanel({
           <p className="project-task-card__assignee">{gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done</p>
         )}
         <HoursField estimated={t.estimated_hours} actual={t.actual_hours} readOnly />
-        <TaskProgressBar value={isGroup ? gStats?.progress : t.progress_percent} />
         <div className="project-task-card__dates">
           <span>Plan: {formatProjectDate(t.planned_start_date) || '—'} – {formatProjectDate(t.planned_end_date) || '—'}</span>
         </div>
@@ -714,10 +684,17 @@ export default function ProjectTasksPanel({
           },
           {
             id: 'ongoing',
-            label: 'Ongoing',
+            label: 'In progress',
             value: stats.ongoing,
             onClick: () => setStatusFilter('ongoing'),
             className: statusFilter === 'ongoing' ? 'kpi-strip-item--active' : '',
+          },
+          {
+            id: 'on_hold',
+            label: 'On hold',
+            value: stats.onHold,
+            onClick: () => setStatusFilter('on_hold'),
+            className: statusFilter === 'on_hold' ? 'kpi-strip-item--active' : '',
           },
           {
             id: 'done',
@@ -1021,16 +998,15 @@ export default function ProjectTasksPanel({
         />
       ) : viewMode === 'board' ? (
         <div className="task-kanban">
-          {['new', 'ongoing', 'done'].map((col) => (
+          {TASK_STATUS_IDS.map((col) => (
             <section key={col} className="task-kanban__col">
-              <h3 className="task-kanban__title">{col === 'new' ? 'New' : col === 'ongoing' ? 'In progress' : 'Done'}</h3>
-              {visibleTasks.filter((t) => t.task_kind !== 'group' && String(t.status || 'new') === col).map((t) => (
+              <h3 className="task-kanban__title">{TASK_STATUS_LABELS[col]}</h3>
+              {visibleTasks.filter((t) => t.task_kind !== 'group' && normalizeTaskStatus(t) === col).map((t) => (
                 <article key={t.id} className="task-kanban__card pmo-click-card" {...openProps(() => setOpenTaskId(t.id))}>
                   <strong>{t.name}</strong>
                   <p className="pmo-data-list__meta">{t.assignee_name || 'Unassigned'}</p>
                   {t.predecessor_name && <p className="pmo-data-list__meta">After: {t.predecessor_name}</p>}
                   <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />
-                  <TaskProgressBar value={t.progress_percent} />
                   {t.planned_end_date && <p className="pmo-data-list__meta">Due {formatProjectDate(t.planned_end_date)}</p>}
                 </article>
               ))}
@@ -1051,27 +1027,23 @@ export default function ProjectTasksPanel({
           className="project-tasks-table-card"
           aria-label="Task list"
         >
-          <table className="pmo-data-list project-tasks-table pmo-data-list--tasks">
+          <table className="pmo-data-list pmo-portfolio-table project-tasks-table">
             <colgroup>
               <col className="col-primary" />
               {workPackages.length > 0 && <col className="col-package hide-mobile" />}
               <col className="col-assignee" />
               <col className="col-status" />
               <col className="col-dates hide-mobile" />
-              <col className="col-dates hide-lg" />
               <col className="col-hours" />
-              <col className="col-progress" />
             </colgroup>
             <thead>
               <tr>
-                <th className="pmo-data-list__col-primary">Task</th>
-                {workPackages.length > 0 && <th className="hide-mobile">{PHASE_UI.singular}</th>}
-                <th>Assignee</th>
-                <th>Status</th>
-                <th className="hide-mobile">Planned</th>
-                <th className="hide-lg">Actual</th>
-                <th title="Estimated / actual hours">Hours</th>
-                <th>Progress</th>
+                <th scope="col" className="pmo-data-list__col-primary">Task</th>
+                {workPackages.length > 0 && <th scope="col" className="hide-mobile">{PHASE_UI.singular}</th>}
+                <th scope="col">Assignee</th>
+                <th scope="col">Status</th>
+                <th scope="col" className="hide-mobile">Planned</th>
+                <th scope="col" title="Estimated / actual hours">Hours</th>
               </tr>
             </thead>
             <tbody>{visibleTasks.map(renderTaskRow)}</tbody>

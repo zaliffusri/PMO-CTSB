@@ -32,11 +32,13 @@ describe('project access', () => {
 describe('task status', () => {
   it('reopens a done task', () => {
     expect(resolveTaskProgress({ status: 'done', progress_percent: 100 }, { status: 'ongoing' }))
-      .toEqual({ status: 'ongoing', progress_percent: 90 });
+      .toEqual({ status: 'ongoing', progress_percent: 0 });
     expect(resolveTaskProgress({ status: 'done', progress_percent: 100 }, { progress_percent: 50 }))
-      .toEqual({ status: 'ongoing', progress_percent: 50 });
+      .toEqual({ status: 'ongoing', progress_percent: 0 });
   });
   it('completes at 100% and clears the actual end on reopen', () => {
+    expect(resolveTaskProgress({ status: 'ongoing', progress_percent: 0 }, { status: 'done' }))
+      .toEqual({ status: 'done', progress_percent: 100 });
     expect(resolveTaskProgress({ status: 'ongoing', progress_percent: 50 }, { progress_percent: 100 }).status).toBe('done');
     expect(actualDatesForStatus({ status: 'done', actual_start_date: '2026-01-01', actual_end_date: '2026-01-05' }, 'ongoing', '2026-02-01'))
       .toEqual({ actual_start_date: '2026-01-01', actual_end_date: null });
@@ -71,10 +73,10 @@ describe('project health', () => {
   it('uses the Malaysia date', () => {
     expect(todayIso(Date.parse('2026-12-27T17:00:00Z'))).toBe('2026-12-28');
   });
-  it('weights progress by estimated hours', () => {
+  it('counts completion from Done tasks, weighted by hours', () => {
     expect(weightedProgress([
-      task({ estimated_hours: 90, progress_percent: 100 }),
-      task({ estimated_hours: 10, progress_percent: 0 }),
+      task({ estimated_hours: 90, status: 'done', progress_percent: 100 }),
+      task({ estimated_hours: 10, status: 'ongoing', progress_percent: 50 }),
     ])).toBe(90);
   });
   it('marks projects without tasks as no plan', () => {

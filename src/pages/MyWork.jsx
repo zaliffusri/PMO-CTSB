@@ -144,7 +144,6 @@ function WorkTableHead({ showProgress }) {
       <span>Work item</span>
       <span>Status</span>
       <span>Due</span>
-      {showProgress && <span>Progress</span>}
       <span className="my-work-table__head-actions">Action</span>
     </div>
   );
@@ -184,20 +183,6 @@ function WorkItemRow({ item, onMarkDone, busy, showProgress }) {
           <span className="my-work-due my-work-due--muted">—</span>
         )}
       </div>
-      {showProgress && (
-        <div className="my-work-table__progress">
-          {item.progress != null && item.kind === 'task' ? (
-            <>
-              <div className="pmo-progress-bar" aria-hidden>
-                <div className="pmo-progress-fill" style={{ width: `${item.progress}%` }} />
-              </div>
-              <span>{item.progress}%</span>
-            </>
-          ) : (
-            <span className="my-work-table__progress-na">—</span>
-          )}
-        </div>
-      )}
       <div className="my-work-table__actions">
         {item.kind === 'task' && item.canComplete && (
           <button
@@ -488,7 +473,7 @@ export default function MyWork() {
     }).length;
     const urgentCount = workItems.filter((i) => i.urgent).length;
     const avgProgress = myTasks.length
-      ? Math.round(myTasks.reduce((s, t) => s + (t.progress_percent ?? 0), 0) / myTasks.length)
+      ? Math.round((myTasks.filter((t) => t.status === 'done').length / myTasks.length) * 100)
       : 0;
     return {
       total: myTasks.length + myBacklogs.length + openIssues.length,
@@ -513,7 +498,6 @@ export default function MyWork() {
       try {
         await api.projectTasks.update(task.id, {
           status: 'done',
-          progress_percent: 100,
           actual_end_date: today,
         });
         load();
@@ -612,7 +596,7 @@ export default function MyWork() {
             </button>
             <div className="my-work-metric my-work-metric--static my-work-metric--accent">
               <span className="my-work-metric__value">{stats.avgProgress}%</span>
-              <span className="my-work-metric__label">Progress</span>
+              <span className="my-work-metric__label">Done</span>
             </div>
           </div>
         </header>

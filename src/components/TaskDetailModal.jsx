@@ -7,7 +7,7 @@ import { BacklogTicketSla } from './BacklogTaskLink';
 import { PHASE_UI } from '../../lib/projectConstants.js';
 import { formatProjectDate } from '../../lib/pmoMetrics.js';
 import { formatHours } from '../../lib/hoursUtils.js';
-import { TASK_STATUS_LABELS, normalizeTaskStatus, resolveTaskProgress } from '../../lib/taskStatus.js';
+import { TASK_STATUS_LABELS, normalizeTaskStatus } from '../../lib/taskStatus.js';
 import { backlogStatusLabel } from '../../lib/backlogConstants.js';
 
 const str = (v) => (v == null ? '' : String(v));
@@ -17,7 +17,6 @@ function draftFrom(t) {
   return {
     name: t.name || '',
     status: normalizeTaskStatus(t),
-    progress_percent: Number(t.progress_percent) || 0,
     assignee_id: str(t.assignee_id),
     parent_id: str(t.parent_id),
     work_package_id: str(t.work_package_id),
@@ -44,9 +43,8 @@ function buildPatch(base, draft, keys) {
     else if (key === 'name') patch[key] = v.trim();
     else patch[key] = v;
   }
-  if (patch.status !== undefined || patch.progress_percent !== undefined) {
+  if (patch.status !== undefined) {
     patch.status = draft.status;
-    patch.progress_percent = draft.progress_percent;
   }
   return patch;
 }
@@ -101,7 +99,7 @@ export default function TaskDetailModal({
   const editable = isGroup ? canManage : (canManage || canEditOwn);
   const keys = isGroup
     ? ['name', 'planned_start_date', 'planned_end_date']
-    : canManage ? Object.keys(base) : ['status', 'progress_percent', 'actual_hours'];
+    : canManage ? Object.keys(base) : ['status', 'actual_hours'];
   const patch = editable ? buildPatch(base, draft, keys) : {};
   const dirty = Object.keys(patch).length > 0;
 
@@ -118,8 +116,7 @@ export default function TaskDetailModal({
   });
 
   const set = (key) => (e) => setDraft((d) => ({ ...d, [key]: e.target.value }));
-  const setStatus = (status) => setDraft((d) => ({ ...d, ...resolveTaskProgress(d, { status }) }));
-  const setProgress = (value) => setDraft((d) => ({ ...d, ...resolveTaskProgress(d, { progress_percent: value }) }));
+  const setStatus = (status) => setDraft((d) => ({ ...d, status }));
 
   const save = async (e) => {
     e.preventDefault();
@@ -186,9 +183,6 @@ export default function TaskDetailModal({
                         {Object.entries(TASK_STATUS_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                       </select>
                     </Field>
-                    <Field label={`Progress · ${draft.progress_percent}%`} wide>
-                      <input type="range" min={0} max={100} step={1} value={draft.progress_percent} onChange={(e) => setProgress(+e.target.value)} />
-                    </Field>
                   </>
                 )}
                 <Field label="Planned start">
@@ -240,7 +234,7 @@ export default function TaskDetailModal({
               <>
                 <dl className="task-detail__facts">
                   {!isGroup && <div><dt>Assignee</dt><dd>{task.assignee_name || 'Unassigned'}</dd></div>}
-                  {!isGroup && !canEditOwn && <div><dt>Status</dt><dd>{TASK_STATUS_LABELS[base.status]} · {base.progress_percent}%</dd></div>}
+                  {!isGroup && !canEditOwn && <div><dt>Status</dt><dd>{TASK_STATUS_LABELS[base.status]}</dd></div>}
                   <div><dt>Planned</dt><dd>{range(task.planned_start_date, task.planned_end_date)}</dd></div>
                   {!isGroup && <div><dt>Actual</dt><dd>{range(task.actual_start_date, task.actual_end_date)}</dd></div>}
                   <div><dt>Hours</dt><dd>{formatHours(task.actual_hours)} of {formatHours(task.estimated_hours)}</dd></div>
@@ -253,9 +247,6 @@ export default function TaskDetailModal({
                       <select className="ui-input form-field__input" value={draft.status} onChange={(e) => setStatus(e.target.value)}>
                         {Object.entries(TASK_STATUS_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                       </select>
-                    </Field>
-                    <Field label={`Progress · ${draft.progress_percent}%`}>
-                      <input type="range" min={0} max={100} step={1} value={draft.progress_percent} onChange={(e) => setProgress(+e.target.value)} />
                     </Field>
                     <Field label="Actual hours">
                       <input type="number" min={0} step="any" className="ui-input form-field__input" value={draft.actual_hours} onChange={set('actual_hours')} />

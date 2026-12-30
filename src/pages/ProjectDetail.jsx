@@ -544,7 +544,7 @@ function ProjectDetail() {
       w.open += 1;
       if (isTaskOverdue(t, today)) w.overdue += 1;
       const est = Number(t.estimated_hours) || 0;
-      w.hoursLeft += est * (1 - Math.min(100, Math.max(0, Number(t.progress_percent) || 0)) / 100);
+      w.hoursLeft += est;
     }
     for (const i of issues) {
       if (i.status !== 'closed' && i.assignee_person_id != null) row(i.assignee_person_id).tickets += 1;

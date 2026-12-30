@@ -6,7 +6,7 @@ export const availabilityRouter = Router();
 
 async function taskSummaryForPerson(personId, { assignments, projects, tasks } = {}) {
   if (personId == null) {
-    return { new: 0, ongoing: 0, done: 0, notDone: 0 };
+    return { new: 0, ongoing: 0, on_hold: 0, done: 0, notDone: 0 };
   }
   const projectAssignments = assignments || await store.listAssignments();
   const projectList = projects || await store.listProjects();
@@ -20,7 +20,7 @@ async function taskSummaryForPerson(personId, { assignments, projects, tasks } =
         return pr?.status === 'active';
       }),
   );
-  const counts = { new: 0, ongoing: 0, done: 0 };
+  const counts = { new: 0, ongoing: 0, on_hold: 0, done: 0 };
   projectTasks.forEach((t) => {
     if (t.task_kind === 'group') return;
     if (!projectIds.has(t.project_id)) return;
@@ -30,7 +30,7 @@ async function taskSummaryForPerson(personId, { assignments, projects, tasks } =
   });
   return {
     ...counts,
-    notDone: counts.new + counts.ongoing,
+    notDone: counts.new + counts.ongoing + counts.on_hold,
   };
 }
 

@@ -86,7 +86,11 @@
 .pmo-click-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Tasks */
-.pmo-data-list.project-tasks-table td { overflow: hidden; }
+.pmo-data-list.project-tasks-table td { overflow: visible; }
+.pmo-data-list.project-tasks-table td.pmo-data-list__primary { white-space: normal; }
+.pmo-data-list.project-tasks-table .project-task-name { display: block; }
+.pmo-data-list.project-tasks-table .pmo-data-list__meta { display: block; }
+.pmo-data-list.project-tasks-table td.project-task-assignee { overflow: hidden; }
 .pmo-data-list-wrap table.pmo-data-list.projects-table :is(th, td) { padding-inline: 0.6rem; }
 .project-task-name-block .project-task-muted { display: block; font-size: 0.75rem; }
 .project-task-running { display: block; font-size: 0.75rem; font-weight: 600; color: var(--success); }

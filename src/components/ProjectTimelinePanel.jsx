@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import UiEmptyState from './UiEmptyState';
 import { formatProjectDate, deadlineSummary, todayIso } from '../../lib/pmoMetrics.js';
+import { TASK_STATUS_LABELS, normalizeTaskStatus, progressFromStatus } from '../../lib/taskStatus.js';
 import { deliveryScopeLabel, PHASE_UI } from '../../lib/projectConstants.js';
 import { phaseStatusLabel } from '../../lib/phaseConstants.js';
 
@@ -15,6 +16,7 @@ const RANGE_PRESETS = [
 const TASK_STATUS_CLASS = {
   new: 'project-timeline-status--new',
   ongoing: 'project-timeline-status--ongoing',
+  on_hold: 'project-timeline-status--on_hold',
   done: 'project-timeline-status--done',
 };
 
@@ -106,8 +108,8 @@ function monthLabels(rangeStart, rangeEnd) {
 function TaskRow({ task, rangeStart, rangeEnd, todayLeft }) {
   const planned = barPosition(task.planned_start_date, task.planned_end_date, rangeStart, rangeEnd);
   const actual = barPosition(task.actual_start_date, task.actual_end_date, rangeStart, rangeEnd);
-  const progress = Math.min(100, Math.max(0, task.progress_percent || 0));
-  const status = task.status || 'new';
+  const progress = progressFromStatus(task);
+  const status = normalizeTaskStatus(task);
   const due = deadlineSummary(task.planned_end_date, status === 'done' ? 'completed' : 'active');
 
   return (
@@ -115,7 +117,7 @@ function TaskRow({ task, rangeStart, rangeEnd, todayLeft }) {
       <div className="project-timeline-label-col">
         <div className="project-timeline-row__title">{task.name}</div>
         <div className="project-timeline-row__meta">
-          <span className={`project-timeline-status ${TASK_STATUS_CLASS[status] || ''}`}>{status}</span>
+          <span className={`project-timeline-status ${TASK_STATUS_CLASS[status] || ''}`}>{TASK_STATUS_LABELS[status]}</span>
           {task.assignee_name && <span>{task.assignee_name}</span>}
           {task.work_package_name && <span className="hide-mobile">{task.work_package_name}</span>}
           {due && <span className={`project-timeline-due project-timeline-due--${due.tone}`}>{due.label}</span>}

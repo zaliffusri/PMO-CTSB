@@ -4,10 +4,12 @@ import { api } from '../api';
 import PageHeader from '../components/PageHeader';
 import UiEmptyState from '../components/UiEmptyState';
 import { useLocale } from '../context/LocaleContext';
+import { taskStatusLabel } from '../../lib/taskStatus.js';
 
 const TASK_STATUS = {
   new: { label: 'New', className: 'gantt-status--new' },
   ongoing: { label: 'In progress', className: 'gantt-status--ongoing' },
+  on_hold: { label: 'On hold', className: 'gantt-status--on_hold' },
   done: { label: 'Done', className: 'gantt-status--done' },
 };
 
@@ -33,6 +35,7 @@ const STATUS_FILTERS = [
   { id: 'all', key: 'gantt.allStatuses' },
   { id: 'new', key: 'gantt.new' },
   { id: 'ongoing', key: 'gantt.inProgress' },
+  { id: 'on_hold', key: 'gantt.onHold' },
   { id: 'done', key: 'gantt.done' },
 ];
 
@@ -202,9 +205,8 @@ export default function Gantt() {
     const rows = Object.values(byProject).sort((a, b) => a.project_id - b.project_id);
 
     const allTasks = rows.flatMap((r) => r.tasks);
-    const withProgress = allTasks.filter((t) => t.progress_percent != null);
-    const avgProgress = withProgress.length
-      ? Math.round(withProgress.reduce((s, t) => s + (t.progress_percent ?? 0), 0) / withProgress.length)
+    const avgProgress = allTasks.length
+      ? Math.round((allTasks.filter((t) => t.status === 'done').length / allTasks.length) * 100)
       : 0;
 
     const stats = {
@@ -541,7 +543,6 @@ export default function Gantt() {
                         const statusMeta = TASK_STATUS[task.status] || TASK_STATUS.new;
                         const planDays = daysBetween(task.planned_start_date, task.planned_end_date);
                         const actualDays = daysBetween(task.actual_start_date, task.actual_end_date);
-                        const progress = task.progress_percent ?? 0;
 
                         return (
                           <div
@@ -571,9 +572,6 @@ export default function Gantt() {
                                   <span className="gantt-task-pred" title={`Finish-to-start after ${task.predecessor_name}`}>
                                     FS ← {task.predecessor_name}
                                   </span>
-                                )}
-                                {progress > 0 && (
-                                  <span className="gantt-task-progress">{progress}%</span>
                                 )}
                               </div>
                             </div>
@@ -609,20 +607,14 @@ export default function Gantt() {
                                   tabIndex={0}
                                 >
                                   <div className={`gantt-bar gantt-bar-actual gantt-bar-actual--${task.status || 'new'}`}>
-                                    {progress > 0 && progress < 100 && (
-                                      <span className="gantt-bar-progress" style={{ width: `${progress}%` }} />
-                                    )}
                                     <span className="gantt-bar-shine" />
-                                    {progress > 0 && (
-                                      <span className="gantt-bar-label">{progress}%</span>
-                                    )}
                                   </div>
                                   <GanttBarTooltip
                                     title="Actual"
                                     lines={[
                                       task.name,
                                       `${formatGanttDateLabel(task.actual_start_date)} → ${formatGanttDateLabel(task.actual_end_date)}`,
-                                      `${progress}% complete`,
+                                      taskStatusLabel(task.status),
                                       actualDays != null ? `${actualDays} day${actualDays === 1 ? '' : 's'}` : null,
                                     ].filter(Boolean)}
                                   />

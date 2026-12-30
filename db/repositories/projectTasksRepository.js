@@ -46,7 +46,7 @@ export function createProjectTasksRepository(ctx, getStore) {
       let assignee_id = row.assignee_id != null && row.assignee_id !== '' ? +row.assignee_id : null;
       if (task_kind === 'group') assignee_id = null;
       let prog = task_kind === 'group' ? 0 : (row.progress_percent ?? 0);
-      let st = row.status && ['new', 'ongoing', 'done'].includes(row.status) ? row.status : 'new';
+      let st = row.status && ['new', 'ongoing', 'on_hold', 'done'].includes(row.status) ? row.status : 'new';
       if (task_kind === 'group') st = 'new';
       else if (prog >= 100) st = 'done';
 

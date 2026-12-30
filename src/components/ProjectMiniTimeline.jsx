@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { formatProjectDate } from '../../lib/pmoMetrics.js';
+import { progressFromStatus, taskStatusLabel } from '../../lib/taskStatus.js';
 
 function parseDate(str) {
   if (!str) return null;
@@ -93,13 +94,13 @@ export default function ProjectMiniTimeline({ tasks, projectName, compact = fals
       {rows.map((t) => {
         const planned = barPosition(t.planned_start_date, t.planned_end_date, rangeStart, rangeEnd);
         const actual = barPosition(t.actual_start_date, t.actual_end_date, rangeStart, rangeEnd);
-        const progress = Math.min(100, Math.max(0, t.progress_percent || 0));
+        const progress = progressFromStatus(t);
         return (
           <div key={t.id} className="pmo-mini-timeline-row">
             <div className="pmo-mini-timeline-label-col">
               <div className="pmo-link-strong pmo-mini-timeline-name">{t.name}</div>
               <div className="pmo-table-muted">
-                {t.assignee_name || 'Unassigned'} · {t.status || 'new'}
+                {t.assignee_name || 'Unassigned'} · {taskStatusLabel(t.status)}
                 {!compact && t.planned_end_date && (
                   <> · due {formatProjectDate(t.planned_end_date)}</>
                 )}
