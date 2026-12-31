@@ -270,6 +270,7 @@ export const api = {
     update: (id, body) => request(`/backlogs/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     delete: (id) => request(`/backlogs/${id}`, { method: 'DELETE' }),
     promoteToTask: (id, body) => request(`/backlogs/${id}/promote-task`, { method: 'POST', body: JSON.stringify(body || {}) }),
+    returnToBacklog: (id) => request(`/backlogs/${id}/return-to-backlog`, { method: 'POST', body: JSON.stringify({}) }),
     approve: (id, body) => request(`/backlogs/${id}/approve`, { method: 'POST', body: JSON.stringify(body || {}) }),
     listComments: (id) => request(`/backlogs/${id}/comments`),
     addComment: (id, body) => request(`/backlogs/${id}/comments`, { method: 'POST', body: JSON.stringify(body) }),

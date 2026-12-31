@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api';
-import { isChangeRequestIssue } from '../../../lib/issueWorkflow.js';
+import { defaultIssuePromoteDestination } from '../../../lib/issueWorkflow.js';
 
 export default function HelpdeskPromoteModal({
   issue,
@@ -10,12 +10,15 @@ export default function HelpdeskPromoteModal({
   onProjectIdChange,
   assignee,
   onAssigneeChange,
+  destination,
+  onDestinationChange,
+  canChooseDestination = false,
   saving,
   onCancel,
   onSubmit,
 }) {
   const [members, setMembers] = useState(null);
-  const isCr = isChangeRequestIssue(issue);
+  const sendsToTask = (destination || defaultIssuePromoteDestination(issue)) === 'task';
 
   useEffect(() => {
     setMembers(null);
@@ -46,7 +49,7 @@ export default function HelpdeskPromoteModal({
       <div className="modal-dialog" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
         <div className="modal-dialog-header project-create-header">
           <div>
-            <h2 className="modal-dialog-title">{isCr ? 'Send change request to task' : 'Send to backlog'}</h2>
+            <h2 className="modal-dialog-title">{sendsToTask ? 'Send to task' : 'Send to backlog'}</h2>
             <p className="project-create-subtitle">{issue.title}</p>
           </div>
         </div>
@@ -83,8 +86,33 @@ export default function HelpdeskPromoteModal({
                 </p>
               )}
             </div>
+            {canChooseDestination && (
+              <fieldset className="form-field">
+                <legend className="form-field__label">Send to</legend>
+                <label className="helpdesk-detail-desc">
+                  <input
+                    type="radio"
+                    name="promote-destination"
+                    value="backlog"
+                    checked={!sendsToTask}
+                    onChange={() => onDestinationChange('backlog')}
+                  />
+                  {' '}Backlog
+                </label>
+                <label className="helpdesk-detail-desc">
+                  <input
+                    type="radio"
+                    name="promote-destination"
+                    value="task"
+                    checked={sendsToTask}
+                    onChange={() => onDestinationChange('task')}
+                  />
+                  {' '}Task
+                </label>
+              </fieldset>
+            )}
             <p className="helpdesk-detail-desc helpdesk-detail-desc--sub">
-              {isCr
+              {sendsToTask
                 ? 'A task is created in this project straight away. Completing the task resolves this ticket.'
                 : 'This ticket is added to the project backlog for this person. Marking the backlog item Fixed resolves this ticket.'}
             </p>
@@ -92,7 +120,7 @@ export default function HelpdeskPromoteModal({
           <div className="project-create-footer">
             <button type="button" className="btn btn-secondary" onClick={onCancel}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving || !projectId || !validAssignee}>
-              {isCr ? 'Create task' : 'Send to backlog'}
+              {sendsToTask ? 'Create task' : 'Send to backlog'}
             </button>
           </div>
         </form>

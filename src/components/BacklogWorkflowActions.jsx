@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useSubmitLock } from '../hooks/useSubmitLock';
 import { isChangeRequestBacklogType } from '../../lib/backlogConstants.js';
+import { canUserPromoteBacklogToTask } from '../../lib/permissions.js';
 import { isAwaitingCrApproval, isLinkedToTask } from './BacklogTaskLink';
 
 /** CR approval and task creation for a backlog item that has no task yet. */
-export default function BacklogWorkflowActions({ item, people = [], canManage, onUpdated, onPromoted }) {
+export default function BacklogWorkflowActions({ item, people = [], user, canManage, onUpdated, onPromoted }) {
   const [promoting, setPromoting] = useState(false);
   const [form, setForm] = useState({ assignee_id: '', estimated_hours: '' });
   const [team, setTeam] = useState(null);
@@ -45,6 +46,7 @@ export default function BacklogWorkflowActions({ item, people = [], canManage, o
   }
   if (isLinkedToTask(item) || item.task_id || item.status === 'closed') return null;
   const needsApproval = isCr && item.approval_status !== 'approved';
+  const canCreateTask = canUserPromoteBacklogToTask(user, item);
 
   if (!canManage) {
     if (!isAwaitingCrApproval(item)) return null;
@@ -80,6 +82,19 @@ export default function BacklogWorkflowActions({ item, people = [], canManage, o
       alert(err.message || 'Failed to record CR decision');
     }
   });
+
+  if (!isCr && !canCreateTask) {
+    return (
+      <section className="backlog-detail__task">
+        <div>
+          <p className="backlog-detail__task-label">In backlog</p>
+          <p className="pmo-table-muted backlog-detail__task-hint">
+            This item stays in the backlog. Only a change request, or an admin, can turn it into a task.
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   if (needsApproval) {
     return (
@@ -145,12 +160,16 @@ export default function BacklogWorkflowActions({ item, people = [], canManage, o
       <div>
         <p className="backlog-detail__task-label">{isCr ? 'CR approved' : item.status === 'fixed' ? 'No linked task' : 'In backlog'}</p>
         <p className="pmo-table-muted backlog-detail__task-hint">
-          Turn this item into a task when work is ready to start. Status, assignee and hours will then be managed on the task.
+          {isCr
+            ? 'Turn this item into a task when work is ready to start. Status, assignee and hours will then be managed on the task.'
+            : 'Admin can convert this backlog item to a task. Status, assignee and hours will then be managed on the task.'}
         </p>
       </div>
       {!promoting && (
         <div className="backlog-detail__actions">
-          <button type="button" className="btn btn-primary btn-sm" onClick={openPromote} disabled={busy}>Create task</button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={openPromote} disabled={busy}>
+            {isCr ? 'Create task' : 'Convert to task'}
+          </button>
         </div>
       )}
       {promoting && (

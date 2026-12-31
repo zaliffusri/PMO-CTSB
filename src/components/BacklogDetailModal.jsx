@@ -24,7 +24,7 @@ import {
   normalizeBacklogType,
 } from '../../lib/backlogConstants.js';
 import { moduleLabelForCode } from '../../lib/epbtModules.js';
-import { personIdForUser } from '../../lib/permissions.js';
+import { personIdForUser, canUserReturnBacklogFromTask } from '../../lib/permissions.js';
 import { useEpbtModules } from '../hooks/useEpbtModules.js';
 
 function typeLabel(id) {
@@ -165,6 +165,7 @@ export default function BacklogDetailModal({
   const canUpdateStatus = !linked && canWork;
   const canUpdateHours = !linked && canWork;
   const statusOptions = canManage ? BACKLOG_STATUSES : BACKLOG_STATUSES.filter((s) => s.id !== 'closed');
+  const canReturnToBacklog = canUserReturnBacklogFromTask(user) && linked && item.status !== 'closed';
 
   const [teamIds, setTeamIds] = useState(null);
   const restrictAssignee = Boolean(canManage && !linked && item.issue_id && item.project_id);
@@ -224,6 +225,18 @@ export default function BacklogDetailModal({
       alert(err.message);
     }
   };
+
+  const returnToBacklog = () => run(async () => {
+    if (!confirm(`Move ${item.ref_no || item.title} back to the backlog?\n\nThe linked task stays on the Tasks tab. Status and hours will be managed on the backlog item again.`)) {
+      return;
+    }
+    try {
+      const updated = await api.backlogs.returnToBacklog(item.id);
+      onUpdated?.(updated);
+    } catch (err) {
+      alert(err.message || 'Failed to move this item back to the backlog');
+    }
+  });
 
   const deleteItem = async () => {
     const label = item.ref_no ? `${item.ref_no}: ${item.title}` : item.title;
@@ -339,12 +352,20 @@ export default function BacklogDetailModal({
                       : 'Status, assignee and hours are managed on this task.'}
                 </p>
               </div>
-              <BacklogCloseAction item={item} canManage={canManage} onStatus={(status) => patchItem({ status })} />
+              <div className="backlog-detail__actions">
+                {canReturnToBacklog && (
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={returnToBacklog} disabled={busy}>
+                    Move to backlog
+                  </button>
+                )}
+                <BacklogCloseAction item={item} canManage={canManage} onStatus={(status) => patchItem({ status })} />
+              </div>
             </section>
           )}
           <BacklogWorkflowActions
             item={item}
             people={people}
+            user={user}
             canManage={canManage}
             onUpdated={onUpdated}
             onPromoted={onPromoted}

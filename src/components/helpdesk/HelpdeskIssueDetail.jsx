@@ -46,6 +46,7 @@ export default function HelpdeskIssueDetail({
   onDeleteIssue,
   canResolve,
   canEscalate,
+  canChooseDestination = false,
 }) {
   const nextLevel = nextSupportLevel(issue.support_level);
   const [status, setStatus] = useState(issue.status || 'open');
@@ -386,9 +387,11 @@ export default function HelpdeskIssueDetail({
           )}
           {issue.can_promote_backlog && !linked && (
             <p className="helpdesk-detail-desc helpdesk-detail-desc--sub">
-              {sendsToTask
-                ? 'This is a change request, so sending it creates a project task.'
-                : 'Sending this ticket adds it to the project backlog. Only change requests go straight to a task.'}
+              {canChooseDestination
+                ? 'Admin can send this ticket to the backlog or to a task.'
+                : sendsToTask
+                  ? 'This is a change request, so sending it creates a project task.'
+                  : 'Sending this ticket adds it to the project backlog.'}
             </p>
           )}
           {canEdit && (
@@ -539,7 +542,7 @@ export default function HelpdeskIssueDetail({
           )}
           {issue.can_promote_backlog && !linked && (
             <button type="button" className="btn btn-primary" onClick={() => runAction(onPromoteToBacklog)} disabled={saving}>
-              {sendsToTask ? 'Send CR to task' : 'Send to backlog'}
+              {canChooseDestination ? 'Send to project' : sendsToTask ? 'Send CR to task' : 'Send to backlog'}
             </button>
           )}
           {linked && (

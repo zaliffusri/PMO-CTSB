@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 import { api } from '../api';
-import { canAssignIssues, canCreateProject, personIdForUser } from '../../lib/permissions.js';
+import { canAssignIssues, canChooseWorkDestination, canCreateProject, personIdForUser } from '../../lib/permissions.js';
 import BacklogDetailModal from '../components/BacklogDetailModal';
 import PageHeader from '../components/PageHeader';
 import PageLoadError from '../components/PageLoadError';
@@ -283,6 +283,7 @@ export default function Issues() {
           onDeleteIssue={m.deleteIssue}
           canResolve={canResolve}
           canEscalate={canEscalate}
+          canChooseDestination={canChooseWorkDestination(user)}
         />
       )}
 
@@ -343,6 +344,9 @@ export default function Issues() {
           onProjectIdChange={m.setPromoteProjectId}
           assignee={m.promoteAssignee}
           onAssigneeChange={m.setPromoteAssignee}
+          destination={m.promoteDestination}
+          onDestinationChange={m.setPromoteDestination}
+          canChooseDestination={canChooseWorkDestination(user)}
           saving={m.saving}
           onCancel={() => m.setPromoteIssue(null)}
           onSubmit={m.confirmPromote}

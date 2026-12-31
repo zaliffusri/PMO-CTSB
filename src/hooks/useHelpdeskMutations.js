@@ -3,7 +3,7 @@ import { api } from '../api';
 import { useSubmitLock } from './useSubmitLock';
 import { useOptimisticList } from './useOptimisticList';
 import { toApiDateTimeValue } from '../utils/calendarUtils';
-import { nextSupportLevel, statusAfterEscalation, supportLevelLabel } from '../../lib/issueWorkflow.js';
+import { nextSupportLevel, statusAfterEscalation, supportLevelLabel, defaultIssuePromoteDestination } from '../../lib/issueWorkflow.js';
 
 export const EMPTY_HELPDESK_FORM = {
   external_ticket_ref: '',
@@ -89,6 +89,7 @@ export function useHelpdeskMutations({
   const [promoteIssue, setPromoteIssue] = useState(null);
   const [promoteProjectId, setPromoteProjectId] = useState('');
   const [promoteAssignee, setPromoteAssignee] = useState('');
+  const [promoteDestination, setPromoteDestination] = useState('backlog');
 
   const [escalateIssue, setEscalateIssue] = useState(null);
   const [escalateAssignee, setEscalateAssignee] = useState('');
@@ -226,6 +227,7 @@ export function useHelpdeskMutations({
     const fallback = projects.length === 1 ? String(projects[0].id) : '';
     setPromoteProjectId(issue.project_id ? String(issue.project_id) : fallback);
     setPromoteAssignee(issue.assignee_person_id ? String(issue.assignee_person_id) : '');
+    setPromoteDestination(defaultIssuePromoteDestination(issue));
   }, [projects]);
 
   const confirmPromote = useCallback(async (e) => {
@@ -236,13 +238,14 @@ export function useHelpdeskMutations({
         const res = await api.issues.promoteToBacklog(promoteIssue.id, {
           project_id: +promoteProjectId,
           assignee_person_id: +promoteAssignee,
+          destination: promoteDestination,
         });
         setPromoteIssue(null);
         closeIssue?.();
         const msg = res.task_id
           ? `Task created in ${res.backlog?.project_name || 'the project'} (${res.backlog?.ref_no})`
           : res.task_failed
-            ? `The change request was saved as ${res.backlog?.ref_no}, but its task could not be created. Ask PMO to open that backlog item and choose Create task.`
+            ? `The ticket was saved as ${res.backlog?.ref_no}, but its task could not be created. Ask admin or PMO to open that backlog item and choose Create task.`
           : res.created === false
             ? `Linked to existing backlog: ${res.backlog?.ref_no}`
             : `Backlog created: ${res.backlog?.ref_no}`;
@@ -252,7 +255,7 @@ export function useHelpdeskMutations({
         alert(err.message);
       }
     });
-  }, [promoteIssue, promoteProjectId, promoteAssignee, run, closeIssue, setIssues]);
+  }, [promoteIssue, promoteProjectId, promoteAssignee, promoteDestination, run, closeIssue, setIssues]);
 
   const deleteIssue = useCallback(async (issue) => {
     if (!issue?.id) return false;
@@ -333,6 +336,8 @@ export function useHelpdeskMutations({
     setPromoteProjectId,
     promoteAssignee,
     setPromoteAssignee,
+    promoteDestination,
+    setPromoteDestination,
     promoteToBacklog,
     confirmPromote,
     escalateIssue,

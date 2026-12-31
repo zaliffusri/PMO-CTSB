@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest';
 import {
   isIssueEligibleForBacklogPromote,
   isChangeRequestIssue,
+  defaultIssuePromoteDestination,
+  resolveIssuePromoteDestination,
   nextSupportLevel,
   helpdeskStageForIssue,
   supportLevelLabel,
@@ -34,6 +36,20 @@ describe('issueWorkflow backlog eligibility', () => {
       expect(isIssueEligibleForBacklogPromote({ status: 'open', category })).toBe(true);
     }
     expect(isIssueEligibleForBacklogPromote({ status: 'waiting_agency', category: 'data' })).toBe(true);
+  });
+
+  it('sends change requests to a task and every other category to the backlog', () => {
+    expect(defaultIssuePromoteDestination({ category: 'change_request' })).toBe('task');
+    expect(defaultIssuePromoteDestination({ category: 'defect' })).toBe('backlog');
+    expect(defaultIssuePromoteDestination({ category: 'access' })).toBe('backlog');
+  });
+
+  it('lets only admin override the category destination', () => {
+    expect(resolveIssuePromoteDestination({ category: 'defect' }, 'task', false).error).toMatch(/Only admin/);
+    expect(resolveIssuePromoteDestination({ category: 'change_request' }, 'backlog', false).error).toMatch(/Only admin/);
+    expect(resolveIssuePromoteDestination({ category: 'defect' }, 'task', true)).toEqual({ destination: 'task', error: null });
+    expect(resolveIssuePromoteDestination({ category: 'change_request' }, 'backlog', true)).toEqual({ destination: 'backlog', error: null });
+    expect(resolveIssuePromoteDestination({ category: 'defect' }, undefined, false)).toEqual({ destination: 'backlog', error: null });
   });
 
   it('recognises change requests by category, or by incident type when the category is Other', () => {

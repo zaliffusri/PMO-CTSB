@@ -15,6 +15,8 @@ import {
   canCreateProject,
   canUserUpdateBacklog,
   canUserCommentOnBacklog,
+  canUserPromoteBacklogToTask,
+  canUserReturnBacklogFromTask,
   personIdForUser,
 } from '../lib/permissions.js';
 import { notifyLinkedBacklogAssignee, releaseIssueFromBacklog, syncIssueFromBacklog } from '../lib/issueBacklogSync.js';
@@ -795,14 +797,18 @@ backlogsRouter.post('/:id/approve', async (req, res) => {
 
 backlogsRouter.post('/:id/promote-task', async (req, res) => {
   try {
-    if (!canCreateProject(req.user)) {
-      return res.status(403).json({ error: 'Only PMO can promote backlog to task' });
-    }
     const id = +req.params.id;
     let item = typeof store.findBacklogById === 'function'
       ? await store.findBacklogById(id)
       : (await store.listBacklogs()).find((b) => Number(b.id) === id) || null;
     if (!item) return res.status(404).json({ error: 'Backlog item not found' });
+    if (!canUserPromoteBacklogToTask(req.user, item)) {
+      return res.status(403).json({
+        error: isChangeRequestBacklogType(item.item_type)
+          ? 'Only PMO can promote a change request to a task'
+          : 'Only admin can convert this backlog item to a task',
+      });
+    }
     if (item.task_id) {
       if (await store.findProjectTaskById(item.task_id)) {
         return res.status(400).json({ error: 'Backlog item already linked to a task' });
@@ -914,6 +920,52 @@ backlogsRouter.post('/:id/promote-task', async (req, res) => {
       });
     }
     res.status(500).json({ error: e?.message || 'Failed to promote backlog to task' });
+  }
+});
+
+backlogsRouter.post('/:id/return-to-backlog', async (req, res) => {
+  try {
+    if (!canUserReturnBacklogFromTask(req.user)) {
+      return res.status(403).json({ error: 'Only admin can move a task back to the backlog' });
+    }
+    const id = +req.params.id;
+    let item = typeof store.findBacklogById === 'function'
+      ? await store.findBacklogById(id)
+      : (await store.listBacklogs()).find((b) => Number(b.id) === id) || null;
+    if (!item) return res.status(404).json({ error: 'Backlog item not found' });
+    if (!item.task_id) {
+      return res.status(400).json({ error: 'This item is already in the backlog' });
+    }
+    if (normalizeBacklogStatus(item.status) === 'closed') {
+      return res.status(400).json({ error: 'Reopen this item before moving it back to the backlog' });
+    }
+    const previousTaskId = Number(item.task_id);
+    await store.updateBacklog(id, {
+      task_id: null,
+      status: normalizeBacklogStatus(item.status) === 'fixed' ? 'fixed' : 'in_progress',
+    });
+    item = typeof store.findBacklogById === 'function'
+      ? await store.findBacklogById(id)
+      : (await store.listBacklogs()).find((b) => Number(b.id) === id) || null;
+    if (!item) return res.status(404).json({ error: 'Backlog item not found' });
+    await logProjectActivity(store, item.project_id, req.user, `Moved ${item.ref_no} back to the backlog`);
+    await store.appendAuditLog(req.user, {
+      action: 'update',
+      target_type: 'backlog',
+      target_id: id,
+      summary: `Moved backlog ${item.ref_no} back from task #${previousTaskId}`,
+    });
+    if (item.issue_id) {
+      await syncIssueFromBacklog(store, item, { actorUser: req.user, statusChanged: true });
+    }
+    await store.persistToSupabase().catch((e) => console.warn('return-to-backlog persist:', e?.message || e));
+    const ctx = await loadBacklogListContext(Number(item.project_id), [item]);
+    ctx.commentCountByBacklog = new Map([[id, 0]]);
+    const { comment_count: _count, ...enriched } = await enrichBacklog(item, ctx);
+    res.json(enriched);
+  } catch (e) {
+    console.error('backlogs return-to-backlog failed', e);
+    res.status(500).json({ error: e?.message || 'Failed to move the item back to the backlog' });
   }
 });
 

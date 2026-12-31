@@ -3,6 +3,9 @@ import {
   canCreateProject,
   canViewFinance,
   canAssignIssues,
+  canChooseWorkDestination,
+  canUserPromoteBacklogToTask,
+  canUserReturnBacklogFromTask,
 } from '../lib/permissions.js';
 
 describe('permissions', () => {
@@ -20,5 +23,19 @@ describe('permissions', () => {
   it('allows pmo to assign issues', () => {
     expect(canAssignIssues({ role: 'pmo' })).toBe(true);
     expect(canAssignIssues({ role: 'user' })).toBe(false);
+  });
+
+  it('lets only admin choose backlog or task', () => {
+    expect(canChooseWorkDestination({ role: 'admin' })).toBe(true);
+    expect(canChooseWorkDestination({ role: 'pmo' })).toBe(false);
+    expect(canUserReturnBacklogFromTask({ role: 'admin' })).toBe(true);
+    expect(canUserReturnBacklogFromTask({ role: 'pmo' })).toBe(false);
+  });
+
+  it('lets PMO turn a change request into a task, and admin convert any backlog type', () => {
+    expect(canUserPromoteBacklogToTask({ role: 'pmo' }, { item_type: 'change_request' })).toBe(true);
+    expect(canUserPromoteBacklogToTask({ role: 'pmo' }, { item_type: 'defect' })).toBe(false);
+    expect(canUserPromoteBacklogToTask({ role: 'admin' }, { item_type: 'defect' })).toBe(true);
+    expect(canUserPromoteBacklogToTask({ role: 'user' }, { item_type: 'change_request' })).toBe(false);
   });
 });

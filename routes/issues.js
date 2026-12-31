@@ -23,6 +23,7 @@ import {
   isHelpdeskAssignee,
   isHrCalendarOnly,
   canUserPromoteIssueToBacklog,
+  canChooseWorkDestination,
 } from '../lib/permissions.js';
 import { parseSubmittedAt, stampIssueSla } from '../lib/issueSla.js';
 import { getVisibleProjectIdSet, canViewAllProjects } from '../lib/projectScope.js';
@@ -32,6 +33,7 @@ import {
   nextSupportLevel,
   isIssueEligibleForBacklogPromote,
   isChangeRequestIssue,
+  resolveIssuePromoteDestination,
   parseResolutionMethod,
   supportLevelLabel,
   helpdeskStageForIssue,
@@ -1121,6 +1123,15 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
     return res.status(400).json({ error: NOT_PROJECT_MEMBER });
   }
 
+  const { destination, error: destinationError } = resolveIssuePromoteDestination(
+    issue,
+    req.body?.destination,
+    canChooseWorkDestination(req.user),
+  );
+  if (destinationError) {
+    return res.status(403).json({ error: destinationError });
+  }
+
   const prevIssueAssignee = issue.assignee_person_id;
 
   let result;
@@ -1141,7 +1152,7 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
   }
   const backlogs = await store.listBacklogs();
   let freshBacklog = backlogs.find((b) => Number(b.id) === Number(backlog?.id)) || backlog;
-  if (freshBacklog?.id && isChangeRequestIssue(issue)
+  if (freshBacklog?.id && destination === 'task' && isChangeRequestIssue(issue)
     && !isBacklogWorkDone(normalizeBacklogStatus(freshBacklog.status))
     && (!isChangeRequestBacklogType(freshBacklog.item_type) || freshBacklog.approval_status !== 'approved')) {
     const crPatch = {
@@ -1153,7 +1164,7 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
     await store.updateBacklog(freshBacklog.id, crPatch);
     freshBacklog = { ...freshBacklog, ...crPatch };
   } else if (freshBacklog?.id && isChangeRequestBacklogType(freshBacklog.item_type) && !freshBacklog.approval_status) {
-    const approval_status = freshBacklog.task_id ? 'approved' : 'pending';
+    const approval_status = destination === 'task' || freshBacklog.task_id ? 'approved' : 'pending';
     await store.updateBacklog(freshBacklog.id, { approval_status });
     freshBacklog = { ...freshBacklog, approval_status };
   }
@@ -1164,7 +1175,9 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
 
   let task = null;
   let taskFailed = false;
-  if (freshBacklog?.id && isChangeRequestIssue(issue) && shouldAutoCreateTask(freshBacklog)) {
+  const shouldCreateTask = destination === 'task' && freshBacklog?.id && !freshBacklog.task_id
+    && (isChangeRequestIssue(issue) ? shouldAutoCreateTask(freshBacklog) : true);
+  if (shouldCreateTask) {
     try {
       const promoted = await createTaskFromBacklog(store, freshBacklog, {
         assigneeId,
