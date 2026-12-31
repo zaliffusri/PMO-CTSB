@@ -28,6 +28,7 @@ import { prepareAttachmentUpload } from '../lib/attachmentUpload.js';
 import { sumHours, formatHours } from '../../lib/hoursUtils.js';
 import { moduleLabelForCode } from '../../lib/epbtModules.js';
 import { useEpbtModules } from '../hooks/useEpbtModules.js';
+import { matchesClientFilter, nextClientIdForProject, showClientControls } from '../../lib/helpdeskClients.js';
 
 function typeLabel(id) {
   return backlogTypeLabel(id);
@@ -63,6 +64,7 @@ function emptyBacklogForm(workPackageFilter = '') {
     actual_hours: '',
     phase_id: '',
     work_package_id: workPackageFilter || '',
+    client_id: '',
   };
 }
 
@@ -89,7 +91,9 @@ export default function ProjectBacklogPanel({
   openBacklogId = null,
   onCloseDeepLink = null,
   onLinkedChange = null,
+  projectClients = [],
 }) {
+  const clientControls = showClientControls(projectClients);
   const { user } = useAuth();
   const { modules: epbtModules } = useEpbtModules();
   const [items, setItems] = useState([]);
@@ -98,6 +102,7 @@ export default function ProjectBacklogPanel({
   const [filterSource, setFilterSource] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterStage, setFilterStage] = useState('all');
+  const [filterClient, setFilterClient] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [detailItem, setDetailItem] = useState(null);
   const [showForm, setShowForm] = useState(false);
@@ -177,6 +182,9 @@ export default function ProjectBacklogPanel({
     if (filterStage === 'queued') list = list.filter(isQueued);
     if (filterStage === 'task') list = list.filter(isLinkedToTask);
     if (filterStage === 'ready') list = list.filter(isReadyToClose);
+    if (clientControls && filterClient !== 'all') {
+      list = list.filter((b) => matchesClientFilter(b.client_id, filterClient));
+    }
     const q = searchQuery.trim().toLowerCase();
     if (q) {
       list = list.filter((b) => (
@@ -185,13 +193,14 @@ export default function ProjectBacklogPanel({
         || String(b.menu || '').toLowerCase().includes(q)
         || String(b.submenu || '').toLowerCase().includes(q)
         || String(b.module_code || '').toLowerCase().includes(q)
+        || String(b.client_name || '').toLowerCase().includes(q)
         || String(b.issue_ticket_no || '').toLowerCase().includes(q)
         || String(b.issue_external_ticket_ref || '').toLowerCase().includes(q)
       ));
     }
     const rank = (b) => (b.status === 'closed' ? 10 : 0) + (PRIORITY_RANK[b.priority] ?? 2);
     return [...list].sort((a, b) => rank(a) - rank(b));
-  }, [scoped, filterType, filterSource, filterStatus, filterStage, searchQuery]);
+  }, [scoped, filterType, filterSource, filterStatus, filterStage, filterClient, clientControls, searchQuery]);
 
   const handleItemUpdated = (updated) => {
     const prevItem = items.find((b) => Number(b.id) === Number(updated.id));
@@ -201,13 +210,16 @@ export default function ProjectBacklogPanel({
       && (prevItem.status !== updated.status
         || Number(prevItem.assignee_person_id || 0) !== Number(updated.assignee_person_id || 0)
         || Number(prevItem.work_package_id || 0) !== Number(updated.work_package_id || 0)
+        || Number(prevItem.client_id || 0) !== Number(updated.client_id || 0)
         || Number(prevItem.task_id || 0) !== Number(updated.task_id || 0))) {
       onLinkedChange?.();
     }
   };
 
   const openCreateForm = () => {
-    setForm(emptyBacklogForm(workPackageFilter));
+    const next = emptyBacklogForm(workPackageFilter);
+    next.client_id = nextClientIdForProject({ client_ids: projectClients.map((c) => c.id) }, filterClient !== 'all' && filterClient !== 'none' ? filterClient : '');
+    setForm(next);
     setPendingFiles([]);
     setShowForm(true);
   };
@@ -239,6 +251,7 @@ export default function ProjectBacklogPanel({
           actual_hours: form.actual_hours || null,
           phase_id: form.phase_id || null,
           work_package_id: form.work_package_id || null,
+          client_id: form.client_id ? +form.client_id : null,
         });
         const backlogId = created?.id;
         if (backlogId && pendingFiles.length) {
@@ -357,6 +370,18 @@ export default function ProjectBacklogPanel({
               ))}
             </select>
           </label>
+          {clientControls && (
+            <label className="module-toolbar__field">
+              <span className="module-toolbar__label">Client</span>
+              <select className="form-field__input helpdesk-filter-input" value={filterClient} onChange={(e) => setFilterClient(e.target.value)}>
+                <option value="all">All clients</option>
+                <option value="none">No client</option>
+                {projectClients.map((c) => (
+                  <option key={c.id} value={String(c.id)}>{c.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         <p className="helpdesk-filter-summary" aria-live="polite">
           Showing {visible.length} of {items.length} items · Click an item to view or update it
@@ -374,6 +399,7 @@ export default function ProjectBacklogPanel({
             <colgroup>
               <col className="col-ticket" />
               <col className="col-module" />
+              {clientControls && <col className="col-client hide-mobile" />}
               <col className="col-issue" />
               <col className="col-type" />
               {workPackages.length > 0 && <col className="col-package hide-mobile" />}
@@ -386,6 +412,7 @@ export default function ProjectBacklogPanel({
               <tr>
                 <th scope="col">Ref</th>
                 <th scope="col">Module</th>
+                {clientControls && <th scope="col" className="hide-mobile">Client</th>}
                 <th scope="col" className="pmo-data-list__col-primary">Item</th>
                 <th scope="col">Type / Priority</th>
                 {workPackages.length > 0 && <th scope="col" className="hide-mobile">Phase</th>}
@@ -425,6 +452,9 @@ export default function ProjectBacklogPanel({
                   <td className="backlog-table__module" title={moduleCode || undefined}>
                     {moduleTitle || moduleCode || '—'}
                   </td>
+                  {clientControls && (
+                    <td className="hide-mobile">{item.client_name || <span className="pmo-table-muted">No client</span>}</td>
+                  )}
                   <td className="pmo-data-list__primary">
                     <span className="backlog-table__title">{item.title}</span>
                     <BacklogTicketSla item={item} link={false} />
@@ -593,6 +623,21 @@ export default function ProjectBacklogPanel({
                     placeholder="https://…"
                   />
                 </div>
+                {projectClients.length > 0 && (
+                  <div className="form-field">
+                    <label className="form-field__label">Client</label>
+                    <select
+                      className="form-field__input"
+                      value={form.client_id}
+                      onChange={(e) => setForm((f) => ({ ...f, client_id: e.target.value }))}
+                    >
+                      <option value="">No client</option>
+                      {projectClients.map((c) => (
+                        <option key={c.id} value={c.id}>{c.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="form-row form-row-2">
                   <div className="form-field">
                     <label className="form-field__label">Assignee</label>
@@ -685,6 +730,7 @@ export default function ProjectBacklogPanel({
           user={user}
           canManage={canManage}
           workPackages={workPackages}
+          projectClients={projectClients}
           onClose={closeDetail}
           onUpdated={handleItemUpdated}
           onPromoted={async (task) => {

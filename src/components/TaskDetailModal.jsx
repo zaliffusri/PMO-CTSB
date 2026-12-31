@@ -21,6 +21,7 @@ function draftFrom(t) {
     parent_id: str(t.parent_id),
     work_package_id: str(t.work_package_id),
     predecessor_id: str(t.predecessor_id),
+    client_id: str(t.client_id),
     planned_start_date: day(t.planned_start_date),
     planned_end_date: day(t.planned_end_date),
     actual_start_date: day(t.actual_start_date),
@@ -30,7 +31,7 @@ function draftFrom(t) {
   };
 }
 
-const ID_FIELDS = new Set(['assignee_id', 'parent_id', 'work_package_id', 'predecessor_id']);
+const ID_FIELDS = new Set(['assignee_id', 'parent_id', 'work_package_id', 'predecessor_id', 'client_id']);
 const HOUR_FIELDS = new Set(['estimated_hours', 'actual_hours']);
 
 function buildPatch(base, draft, keys) {
@@ -63,6 +64,7 @@ export default function TaskDetailModal({
   tasks = [],
   people = [],
   workPackages = [],
+  projectClients = [],
   backlog = null,
   canManage,
   canUpdate,
@@ -183,6 +185,23 @@ export default function TaskDetailModal({
                         {Object.entries(TASK_STATUS_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                       </select>
                     </Field>
+                    {(projectClients.length > 0 || task.client_name) && (
+                      <Field label="Client">
+                        <select className="ui-input form-field__input" value={draft.client_id} onChange={set('client_id')}>
+                          <option value="">No client</option>
+                          {(
+                            projectClients.some((c) => String(c.id) === String(draft.client_id))
+                              ? projectClients
+                              : [
+                                  ...projectClients,
+                                  ...(draft.client_id
+                                    ? [{ id: draft.client_id, name: task.client_name || `Client #${draft.client_id}` }]
+                                    : []),
+                                ]
+                          ).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                      </Field>
+                    )}
                   </>
                 )}
                 <Field label="Planned start">
@@ -234,6 +253,9 @@ export default function TaskDetailModal({
               <>
                 <dl className="task-detail__facts">
                   {!isGroup && <div><dt>Assignee</dt><dd>{task.assignee_name || 'Unassigned'}</dd></div>}
+                  {!isGroup && (task.client_name || projectClients.length > 0) && (
+                    <div><dt>Client</dt><dd>{task.client_name || 'No client'}</dd></div>
+                  )}
                   {!isGroup && !canEditOwn && <div><dt>Status</dt><dd>{TASK_STATUS_LABELS[base.status]}</dd></div>}
                   <div><dt>Planned</dt><dd>{range(task.planned_start_date, task.planned_end_date)}</dd></div>
                   {!isGroup && <div><dt>Actual</dt><dd>{range(task.actual_start_date, task.actual_end_date)}</dd></div>}

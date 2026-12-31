@@ -20,6 +20,7 @@ import { normalizeBacklogStatus } from '../lib/backlogConstants.js';
 import { isProjectMember, NOT_PROJECT_MEMBER } from '../lib/backlogToTask.js';
 import { todayIso } from '../lib/pmoMetrics.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
+import { defaultProjectClientId, resolveProjectClientId } from '../lib/projectClients.js';
 
 export const projectTasksRouter = Router();
 
@@ -39,11 +40,15 @@ function withTaskMeta(t, preloaded = null) {
   if (!t) return null;
   const projects = preloaded?.projects ?? [];
   const people = preloaded?.people ?? [];
+  const clients = preloaded?.clients ?? [];
   const allTasks = preloaded?.tasks ?? [];
   const workPackages = preloaded?.workPackages ?? [];
   const project = projects.find((p) => Number(p.id) === Number(t.project_id));
   const assignee = t.assignee_id != null
     ? people.find((p) => Number(p.id) === Number(t.assignee_id))
+    : null;
+  const client = t.client_id != null
+    ? clients.find((c) => Number(c.id) === Number(t.client_id))
     : null;
   const task_kind = t.task_kind === 'group' ? 'group' : 'task';
   const parent = t.parent_id != null
@@ -64,6 +69,8 @@ function withTaskMeta(t, preloaded = null) {
     status: normalizeTaskStatus(t),
     project_name: project?.name,
     assignee_name: assignee?.name ?? null,
+    client_id: t.client_id != null && t.client_id !== '' ? Number(t.client_id) : null,
+    client_name: client?.name ?? null,
     parent_name: parent?.name ?? null,
     work_package_name: wp?.name ?? null,
     work_package_classification: wp?.classification ?? null,
@@ -119,7 +126,7 @@ async function loadTaskMetaContext(filters = {}) {
     ),
   ];
 
-  const [people, projects] = await Promise.all([
+  const [people, projects, clients] = await Promise.all([
     assigneeIds.length && typeof store.listPeopleByIds === 'function'
       ? store.listPeopleByIds(assigneeIds).catch(() => [])
       : assigneeIds.length
@@ -128,9 +135,10 @@ async function loadTaskMetaContext(filters = {}) {
     Number.isFinite(projectId) && typeof store.findProjectById === 'function'
       ? store.findProjectById(projectId, { includeCover: false }).then((p) => (p ? [p] : [])).catch(() => [])
       : store.listProjects().catch(() => []),
+    store.listClients().catch(() => []),
   ]);
 
-  return { projects, people, tasks: tasks || [], workPackages: workPackages || [] };
+  return { projects, people, clients: clients || [], tasks: tasks || [], workPackages: workPackages || [] };
 }
 
 projectTasksRouter.get('/', async (req, res) => {
@@ -285,6 +293,11 @@ projectTasksRouter.post('/', asyncHandler(async (req, res) => {
   const predErr = predecessorError(predecessorId, null, projectTasks);
   if (predErr) return res.status(400).json({ error: predErr });
 
+  const clientResolved = isGroup
+    ? { id: null }
+    : await defaultProjectClientId(store, projectId, body.client_id);
+  if (clientResolved.error) return res.status(400).json({ error: clientResolved.error });
+
   const plannedStart = optionalDate(body.planned_start_date);
   const plannedEnd = optionalDate(body.planned_end_date);
   const rangeErr = dateRangeError(plannedStart, plannedEnd, 'Planned');
@@ -311,6 +324,7 @@ projectTasksRouter.post('/', asyncHandler(async (req, res) => {
     parent_id: pid,
     task_kind,
     work_package_id: workPackageId,
+    client_id: clientResolved.id,
     estimated_hours: isGroup ? null : parseHoursInput(body.estimated_hours),
     actual_hours: isGroup ? null : parseHoursInput(body.actual_hours),
     predecessor_id: predecessorId,
@@ -458,6 +472,14 @@ projectTasksRouter.put('/:id', asyncHandler(async (req, res) => {
   }
   if (isGroup) predecessorId = null;
 
+  let nextClientId = existing.client_id != null && existing.client_id !== '' ? Number(existing.client_id) : null;
+  if (isGroup) nextClientId = null;
+  else if (body.client_id !== undefined) {
+    const clientResolved = await resolveProjectClientId(store, projectId, body.client_id);
+    if (clientResolved.error) return res.status(400).json({ error: clientResolved.error });
+    nextClientId = clientResolved.id;
+  }
+
   const next = {
     name,
     planned_start_date: plannedStart ?? null,
@@ -471,6 +493,7 @@ projectTasksRouter.put('/:id', asyncHandler(async (req, res) => {
     parent_id: nextParentId,
     task_kind: nextKind,
     work_package_id: nextWorkPackageId,
+    client_id: nextClientId,
     estimated_hours: body.estimated_hours !== undefined
       ? (isGroup ? null : parseHoursInput(body.estimated_hours))
       : existing.estimated_hours,
@@ -487,6 +510,13 @@ projectTasksRouter.put('/:id', asyncHandler(async (req, res) => {
 
   if (!isGroup && nextAssignee != null && Number(nextAssignee) !== Number(existing.assignee_id || 0)) {
     await notifyTaskAssigned(meta, person, req.user, `Task assigned: ${meta.name}`);
+  }
+
+  if (sourceBacklog && Number(next.client_id || 0) !== Number(sourceBacklog.client_id || 0)) {
+    await store.updateBacklog(sourceBacklog.id, { client_id: next.client_id });
+    if (sourceBacklog.issue_id) {
+      await store.updateIssue(sourceBacklog.issue_id, { client_id: next.client_id }).catch(() => {});
+    }
   }
 
   let linkedBacklog = null;

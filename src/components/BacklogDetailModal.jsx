@@ -143,6 +143,7 @@ export default function BacklogDetailModal({
   user,
   canManage = false,
   workPackages = null,
+  projectClients = [],
   onClose,
   onUpdated,
   onDeleted,
@@ -422,6 +423,32 @@ export default function BacklogDetailModal({
                 placeholder="https://…"
                 onSave={(v) => patchItem({ url: v })}
               />
+              {(projectClients.length > 0 || item.client_name) && (
+                <div>
+                  <dt>Client</dt>
+                  <dd>
+                    {canManage ? (
+                      <select
+                        className="form-field__input"
+                        value={item.client_id || ''}
+                        onChange={(e) => patchItem({ client_id: e.target.value ? +e.target.value : null })}
+                      >
+                        <option value="">No client</option>
+                        {(
+                          projectClients.some((c) => Number(c.id) === Number(item.client_id))
+                            ? projectClients
+                            : [
+                                ...projectClients,
+                                ...(item.client_id
+                                  ? [{ id: item.client_id, name: item.client_name || `Client #${item.client_id}` }]
+                                  : []),
+                              ]
+                        ).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                    ) : (item.client_name || 'No client')}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>Priority</dt>
                 <dd>

@@ -1351,6 +1351,7 @@ function ProjectDetail() {
             onItemsChange={setBacklogItems}
             onCloseDeepLink={() => changeTab('backlog')}
             onLinkedChange={reloadLinkedWork}
+            projectClients={project?.clients || []}
             onPromoted={async (task) => {
               try {
                 const [backlogList] = await Promise.all([
@@ -1414,6 +1415,7 @@ function ProjectDetail() {
           canManage={canManage}
           loading={tasksLoading}
           backlogItems={backlogItems}
+          projectClients={project?.clients || []}
           onReload={reloadTasks}
         />
       )}

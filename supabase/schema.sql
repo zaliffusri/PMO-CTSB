@@ -133,6 +133,7 @@ create table if not exists project_tasks (
   assignee_id bigint,
   parent_id bigint references project_tasks(id) on delete set null,
   task_kind text not null default 'task',
+  client_id bigint references clients(id) on delete set null,
   created_at timestamptz not null default now()
 );
 

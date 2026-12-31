@@ -3,7 +3,10 @@ import { formatClientNames, normalizeProjectClientIds, parseClientIds } from '..
 import {
   clientsForTicket,
   countTicketsByClient,
+  matchesClientFilter,
   nextClientIdForProject,
+  showClientControls,
+  taskClientId,
 } from '../lib/helpdeskClients.js';
 
 describe('project clients', () => {
@@ -42,5 +45,15 @@ describe('helpdesk client filter helpers', () => {
       ['1', 2, 1],
       ['none', 1, 1],
     ]);
+  });
+
+  it('filters work items by client and falls back to the linked backlog', () => {
+    expect(showClientControls([{ id: 1 }, { id: 2 }])).toBe(true);
+    expect(showClientControls([{ id: 1 }])).toBe(false);
+    expect(matchesClientFilter(2, '2')).toBe(true);
+    expect(matchesClientFilter(null, 'none')).toBe(true);
+    expect(matchesClientFilter(1, '2')).toBe(false);
+    expect(taskClientId({ client_id: null }, { client_id: 7 })).toBe(7);
+    expect(taskClientId({ client_id: 3 }, { client_id: 7 })).toBe(3);
   });
 });

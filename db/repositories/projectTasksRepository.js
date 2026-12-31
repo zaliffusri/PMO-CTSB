@@ -1,10 +1,44 @@
 import { nextId } from '../runtime/helpers.js';
 import { isDbMode, dbSelect, dbInsert, dbUpdate, dbDelete, dbDeleteWhere, dbUpdateWhere } from '../runtime/query.js';
 
+let taskClientColumnReady = false;
+
+/** Best-effort DDL so task client filtering works on older DBs. */
+async function ensureTaskClientColumn() {
+  if (taskClientColumnReady || !isDbMode()) return true;
+  try {
+    const { getPgPool } = await import('../runtime/pgPool.js');
+    const pool = getPgPool();
+    if (!pool) return false;
+    await pool.query(`
+      alter table public.project_tasks
+        add column if not exists client_id bigint references public.clients(id) on delete set null;
+      create index if not exists idx_project_tasks_client_id on public.project_tasks(client_id);
+      update public.project_tasks t
+      set client_id = b.client_id
+      from public.backlogs_app b
+      where b.task_id = t.id
+        and t.client_id is null
+        and b.client_id is not null;
+    `);
+    try {
+      await pool.query("NOTIFY pgrst, 'reload schema'");
+    } catch {
+      /* best-effort */
+    }
+    taskClientColumnReady = true;
+    return true;
+  } catch (e) {
+    console.warn('ensureTaskClientColumn failed:', e?.message || e);
+    return false;
+  }
+}
+
 export function createProjectTasksRepository(ctx, getStore) {
   const { getData, save } = ctx;
 
   async function listProjectTasks(filters = {}) {
+    await ensureTaskClientColumn();
     const projectId = filters.project_id != null && filters.project_id !== ''
       ? Number(filters.project_id)
       : null;
@@ -81,6 +115,7 @@ export function createProjectTasksRepository(ctx, getStore) {
         assignee_id,
         status: st,
         backlog_id: row.backlog_id != null && row.backlog_id !== '' ? +row.backlog_id : null,
+        client_id: row.client_id != null && row.client_id !== '' ? +row.client_id : null,
         work_package_id: row.work_package_id != null && row.work_package_id !== '' ? +row.work_package_id : null,
         estimated_hours: row.estimated_hours != null && row.estimated_hours !== '' ? +row.estimated_hours : null,
         actual_hours: row.actual_hours != null && row.actual_hours !== '' ? +row.actual_hours : null,
@@ -95,6 +130,7 @@ export function createProjectTasksRepository(ctx, getStore) {
         save();
         return id;
       }
+      await ensureTaskClientColumn();
       const saved = await dbInsert('project_tasks', task);
       return saved.id;
     },

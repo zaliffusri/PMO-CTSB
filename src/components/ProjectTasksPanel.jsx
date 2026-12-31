@@ -18,6 +18,13 @@ import { canCreateProject, personIdForUser } from '../../lib/permissions.js';
 import { formatElapsedMinutes, liveElapsedMinutes } from '../utils/timeSessionUi.js';
 import TaskDetailModal from './TaskDetailModal';
 import { BacklogTicketSla } from './BacklogTaskLink';
+import {
+  clientNameById,
+  matchesClientFilter,
+  nextClientIdForProject,
+  showClientControls,
+  taskClientId,
+} from '../../lib/helpdeskClients.js';
 
 const SORT_OPTIONS = [
   { id: 'group', label: 'Group order' },
@@ -38,6 +45,7 @@ const EMPTY_ADD_DRAFT = {
   estimated_hours: '',
   work_package_id: '',
   predecessor_id: '',
+  client_id: '',
   showMore: false,
   addAnother: false,
 };
@@ -94,12 +102,15 @@ export default function ProjectTasksPanel({
   canManage = true,
   loading = false,
   backlogItems = [],
+  projectClients = [],
   onReload,
 }) {
+  const clientControls = showClientControls(projectClients);
   const [searchParams, setSearchParams] = useSearchParams();
   const [taskSearch, setTaskSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('');
+  const [clientFilter, setClientFilter] = useState('all');
   const [sortBy, setSortBy] = useState('group');
   const [viewMode, setViewMode] = useState('table');
   const [collapsedGroups, setCollapsedGroups] = useState(() => new Set());
@@ -299,6 +310,7 @@ export default function ProjectTasksPanel({
           || String(source?.ref_no || '').toLowerCase().includes(q)
           || String(source?.issue_ticket_no || '').toLowerCase().includes(q)
           || String(t.assignee_name || '').toLowerCase().includes(q)
+          || String(t.client_name || source?.client_name || '').toLowerCase().includes(q)
           || String(t.parent_name || '').toLowerCase().includes(q);
         if (hit) {
           matchIds.add(t.id);
@@ -317,6 +329,19 @@ export default function ProjectTasksPanel({
         list.filter((t) => t.task_kind !== 'group' && matches(t)).map((t) => t.parent_id || t.id),
       );
       list = list.filter((t) => (t.task_kind === 'group' ? matchingIds.has(t.id) : matches(t)));
+    }
+
+    if (clientControls && clientFilter !== 'all') {
+      const clientIdOf = (t) => taskClientId(t, backlogByTask.get(Number(t.id)));
+      const matchingIds = new Set(
+        list
+          .filter((t) => t.task_kind !== 'group' && matchesClientFilter(clientIdOf(t), clientFilter))
+          .map((t) => t.parent_id || t.id),
+      );
+      list = list.filter((t) => {
+        if (t.task_kind === 'group') return matchingIds.has(t.id);
+        return matchesClientFilter(clientIdOf(t), clientFilter);
+      });
     }
 
     if (assigneeFilter) {
@@ -351,12 +376,19 @@ export default function ProjectTasksPanel({
       return String(da).localeCompare(String(db));
     });
     return sorted;
-  }, [tasks, packageFilter, chartFilter, taskSearch, statusFilter, assigneeFilter, sortBy, collapsedGroups, backlogByTask]);
+  }, [tasks, packageFilter, chartFilter, taskSearch, statusFilter, assigneeFilter, clientFilter, clientControls, sortBy, collapsedGroups, backlogByTask]);
 
   const openAddModal = useCallback((preset = {}) => {
-    setAddDraft(createAddDraft(preset, packageFilter));
+    const preferred = clientFilter !== 'all' && clientFilter !== 'none' ? clientFilter : '';
+    setAddDraft(createAddDraft({
+      ...preset,
+      client_id: preset.client_id ?? nextClientIdForProject(
+        { client_ids: projectClients.map((c) => c.id) },
+        preferred,
+      ),
+    }, packageFilter));
     setAddOpen(true);
-  }, [packageFilter]);
+  }, [packageFilter, clientFilter, projectClients]);
 
   const closeAddModal = useCallback(() => {
     setAddOpen(false);
@@ -425,6 +457,7 @@ export default function ProjectTasksPanel({
         ? +draft.estimated_hours
         : undefined,
       predecessor_id: draft.predecessor_id ? +draft.predecessor_id : null,
+      client_id: draft.client_id ? +draft.client_id : null,
     };
   };
 
@@ -440,6 +473,7 @@ export default function ProjectTasksPanel({
             kind: addDraft.kind,
             parent_id: addDraft.parent_id,
             assignee_id: addDraft.assignee_id,
+            client_id: addDraft.client_id,
             estimated_hours: addDraft.estimated_hours,
             work_package_id: addDraft.work_package_id,
             showMore: addDraft.showMore,
@@ -470,6 +504,9 @@ export default function ProjectTasksPanel({
           progress_percent: 0,
           status: 'new',
           work_package_id: packageFilter || undefined,
+          client_id: clientFilter !== 'all' && clientFilter !== 'none'
+            ? +clientFilter
+            : (projectClients.length === 1 ? Number(projectClients[0].id) : null),
         });
         setQuickName('');
         onReload?.();
@@ -568,6 +605,11 @@ export default function ProjectTasksPanel({
         <td className="project-task-assignee">
           {isGroup ? '—' : (t.assignee_name || <span className="pmo-table-muted">Unassigned</span>)}
         </td>
+        {clientControls && (
+          <td className="hide-mobile">
+            {isGroup ? '—' : (clientNameById(projectClients, taskClientId(t, backlogByTask.get(Number(t.id)))) || t.client_name || <span className="pmo-table-muted">No client</span>)}
+          </td>
+        )}
         <td>
           {isGroup ? <span className="pmo-table-muted">Group</span> : <TaskStatusBadge status={t.status} />}
         </td>
@@ -612,6 +654,11 @@ export default function ProjectTasksPanel({
         {!isGroup && (
           <p className="project-task-card__assignee">{t.assignee_name || 'Unassigned'}</p>
         )}
+        {!isGroup && clientControls && (
+          <p className="project-task-card__assignee">
+            {clientNameById(projectClients, taskClientId(t, backlogByTask.get(Number(t.id)))) || t.client_name || 'No client'}
+          </p>
+        )}
         {isGroup && (
           <p className="project-task-card__assignee">{gStats?.count ?? 0} subtasks · {gStats?.done ?? 0} done</p>
         )}
@@ -642,7 +689,7 @@ export default function ProjectTasksPanel({
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => stopTimerOnTask({ id: activeTimer.task_id })} disabled={busy}>Stop timer</button>
         </div>
       )}
-      {(chartFilter || statusFilter !== 'all' || assigneeFilter || taskSearch) && (
+      {(chartFilter || statusFilter !== 'all' || assigneeFilter || clientFilter !== 'all' || taskSearch) && (
         <div className="project-charts-filter-bar project-charts-filter-bar--inline">
           <span>
             Active filters
@@ -656,6 +703,7 @@ export default function ProjectTasksPanel({
             onClick={() => {
               setStatusFilter('all');
               setAssigneeFilter('');
+              setClientFilter('all');
               setTaskSearch('');
               onClearChartFilter?.();
             }}
@@ -735,6 +783,18 @@ export default function ProjectTasksPanel({
               {allPeople.map((p) => <option key={p.id} value={String(p.id)}>{p.name}</option>)}
             </select>
           </label>
+          {clientControls && (
+            <label className="module-toolbar__field">
+              <span className="module-toolbar__label">Client</span>
+              <select className="form-field__input pmo-filter-input" value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
+                <option value="all">All clients</option>
+                <option value="none">No client</option>
+                {projectClients.map((c) => (
+                  <option key={c.id} value={String(c.id)}>{c.name}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="module-toolbar__field">
             <span className="module-toolbar__label">Sort</span>
             <select className="form-field__input pmo-filter-input" value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
@@ -837,6 +897,21 @@ export default function ProjectTasksPanel({
                         <option value="">None — standalone task</option>
                         {taskGroups.map((g) => (
                           <option key={g.id} value={g.id}>{g.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {projectClients.length > 0 && (
+                    <label className="form-field">
+                      <span className="form-field__label">Client</span>
+                      <select
+                        className="ui-input"
+                        value={addDraft.client_id}
+                        onChange={(e) => setAddDraft((d) => ({ ...d, client_id: e.target.value }))}
+                      >
+                        <option value="">No client</option>
+                        {projectClients.map((c) => (
+                          <option key={c.id} value={c.id}>{c.name}</option>
                         ))}
                       </select>
                     </label>
@@ -994,7 +1069,7 @@ export default function ProjectTasksPanel({
         <UiEmptyState
           title="No tasks match filters"
           description="Try clearing search or status filters."
-          action={<button type="button" className="btn btn-secondary" onClick={() => { setStatusFilter('all'); setAssigneeFilter(''); setTaskSearch(''); onClearChartFilter?.(); }}>Clear filters</button>}
+          action={<button type="button" className="btn btn-secondary" onClick={() => { setStatusFilter('all'); setAssigneeFilter(''); setClientFilter('all'); setTaskSearch(''); onClearChartFilter?.(); }}>Clear filters</button>}
         />
       ) : viewMode === 'board' ? (
         <div className="task-kanban">
@@ -1005,6 +1080,11 @@ export default function ProjectTasksPanel({
                 <article key={t.id} className="task-kanban__card pmo-click-card" {...openProps(() => setOpenTaskId(t.id))}>
                   <strong>{t.name}</strong>
                   <p className="pmo-data-list__meta">{t.assignee_name || 'Unassigned'}</p>
+                  {clientControls && (
+                    <p className="pmo-data-list__meta">
+                      {clientNameById(projectClients, taskClientId(t, backlogByTask.get(Number(t.id)))) || t.client_name || 'No client'}
+                    </p>
+                  )}
                   {t.predecessor_name && <p className="pmo-data-list__meta">After: {t.predecessor_name}</p>}
                   <BacklogTicketSla item={backlogByTask.get(Number(t.id))} link={false} />
                   {t.planned_end_date && <p className="pmo-data-list__meta">Due {formatProjectDate(t.planned_end_date)}</p>}
@@ -1032,6 +1112,7 @@ export default function ProjectTasksPanel({
               <col className="col-primary" />
               {workPackages.length > 0 && <col className="col-package hide-mobile" />}
               <col className="col-assignee" />
+              {clientControls && <col className="col-client hide-mobile" />}
               <col className="col-status" />
               <col className="col-dates hide-mobile" />
               <col className="col-hours" />
@@ -1041,6 +1122,7 @@ export default function ProjectTasksPanel({
                 <th scope="col" className="pmo-data-list__col-primary">Task</th>
                 {workPackages.length > 0 && <th scope="col" className="hide-mobile">{PHASE_UI.singular}</th>}
                 <th scope="col">Assignee</th>
+                {clientControls && <th scope="col" className="hide-mobile">Client</th>}
                 <th scope="col">Status</th>
                 <th scope="col" className="hide-mobile">Planned</th>
                 <th scope="col" title="Estimated / actual hours">Hours</th>
@@ -1054,10 +1136,15 @@ export default function ProjectTasksPanel({
       {openTask && (
         <TaskDetailModal
           key={openTask.id}
-          task={openTask}
+          task={{
+            ...openTask,
+            client_id: taskClientId(openTask, openTaskBacklog),
+            client_name: openTask.client_name || openTaskBacklog?.client_name || clientNameById(projectClients, taskClientId(openTask, openTaskBacklog)) || null,
+          }}
           tasks={tasks}
           people={assigneePeopleFor(openTask.assignee_id, openTask.assignee_name)}
           workPackages={workPackages}
+          projectClients={projectClients}
           backlog={openTaskBacklog}
           canManage={canManage}
           canUpdate={canUpdateTask(user, openTask, rosterPeople?.length ? rosterPeople : allPeople)}

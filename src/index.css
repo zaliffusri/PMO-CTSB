@@ -7320,8 +7320,12 @@ button.project-tasks-kpi:hover {
 .pmo-portfolio-table.pmo-data-list.backlog-table:has(col.col-package) {
   min-width: 73rem;
 }
+.pmo-portfolio-table.pmo-data-list.backlog-table:has(col.col-client) {
+  min-width: 75rem;
+}
 .backlog-table col.col-ticket { width: 8rem; }
 .backlog-table col.col-module { width: 7rem; }
+.backlog-table col.col-client { width: 9rem; }
 .backlog-table col.col-issue { width: auto; }
 .backlog-table col.col-type { width: 7.5rem; }
 .backlog-table col.col-package { width: 7rem; }

@@ -25,6 +25,7 @@ import { emailForPerson } from '../lib/notifyUser.js';
 import { sendTaskAssignedEmail } from '../lib/mailer.js';
 import { parseHoursInput } from '../lib/hoursUtils.js';
 import { normalizeModuleCode } from '../lib/epbtModules.js';
+import { defaultProjectClientId, resolveProjectClientId } from '../lib/projectClients.js';
 import {
   tryLinkBacklogToIssueByRef,
   syncIssueBacklogLink,
@@ -445,6 +446,9 @@ backlogsRouter.post('/', async (req, res) => {
       });
     }
 
+    const clientResolved = await defaultProjectClientId(store, projectId, body.client_id);
+    if (clientResolved.error) return res.status(400).json({ error: clientResolved.error });
+
     const saved = await store.addBacklog({
       ref_no: refNo || undefined,
       project_id: projectId,
@@ -458,7 +462,7 @@ backlogsRouter.post('/', async (req, res) => {
       assignee_person_id: assigneePersonId,
       created_by_user_id: req.user.id,
       module_code: body.module_code != null ? normalizeModuleCode(body.module_code, modules) : null,
-      client_id: body.client_id != null && body.client_id !== '' ? +body.client_id : null,
+      client_id: clientResolved.id,
       external_ticket_ref: body.external_ticket_ref != null ? String(body.external_ticket_ref).trim() : null,
       menu: body.menu != null ? String(body.menu).trim() || null : null,
       submenu: body.submenu != null ? String(body.submenu).trim() || null : null,
@@ -594,7 +598,9 @@ backlogsRouter.put('/:id', async (req, res) => {
         : null;
     }
     if (body.client_id !== undefined) {
-      patch.client_id = body.client_id != null && body.client_id !== '' ? +body.client_id : null;
+      const clientResolved = await resolveProjectClientId(store, cur.project_id, body.client_id);
+      if (clientResolved.error) return res.status(400).json({ error: clientResolved.error });
+      patch.client_id = clientResolved.id;
     }
     if (body.external_ticket_ref !== undefined) {
       const nextRef = body.external_ticket_ref != null ? String(body.external_ticket_ref).trim() || null : null;
@@ -646,6 +652,14 @@ backlogsRouter.put('/:id', async (req, res) => {
   if (linkedTask && patch.work_package_id !== undefined
     && Number(patch.work_package_id || 0) !== Number(linkedTask.work_package_id || 0)) {
     await store.updateProjectTask(linkedTask.id, { work_package_id: patch.work_package_id });
+  }
+  if (patch.client_id !== undefined) {
+    if (linkedTask && Number(linkedTask.client_id || 0) !== Number(patch.client_id || 0)) {
+      await store.updateProjectTask(linkedTask.id, { client_id: patch.client_id });
+    }
+    if (cur.issue_id) {
+      await store.updateIssue(cur.issue_id, { client_id: patch.client_id }).catch(() => {});
+    }
   }
   if (patch.issue_id) {
     await syncIssueBacklogLink(store, patch.issue_id, id);
