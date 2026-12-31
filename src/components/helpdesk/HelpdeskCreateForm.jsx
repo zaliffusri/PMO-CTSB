@@ -52,7 +52,7 @@ export default function HelpdeskCreateForm({
                   autoComplete="off"
                 />
                 <p className="helpdesk-detail-desc helpdesk-detail-desc--sub">
-                  Copy it from C360. If it is left blank, PMO gives a temporary eT- number that you can replace later.
+                  Copy it from C360. If it is left blank, PMO gives a temporary eT- number that you can replace later. A ticket number that was already used cannot be entered again.
                 </p>
               </div>
             )}

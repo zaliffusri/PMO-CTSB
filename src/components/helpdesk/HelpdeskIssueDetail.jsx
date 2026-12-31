@@ -445,6 +445,9 @@ export default function HelpdeskIssueDetail({
                       placeholder="EPBT-2026-00045"
                       autoComplete="off"
                     />
+                    <p className="helpdesk-detail-desc helpdesk-detail-desc--sub">
+                      A ticket number that was already used cannot be entered again.
+                    </p>
                   </div>
                   {issue.status !== 'closed' && (
                     <div className="form-field">

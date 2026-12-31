@@ -313,7 +313,7 @@ issuesRouter.post('/import-eticket', async (req, res) => {
         skipped += 1;
         continue;
       }
-      if (await store.findIssueByTicketNo(ticketNo)) {
+      if (await store.isTicketNoTaken(ticketNo)) {
         skipped += 1;
         continue;
       }
@@ -536,7 +536,7 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
   const c360No = isLeader ? normalizeC360TicketNo(external_ticket_ref) : null;
   const externalRef = c360No || (isLeader ? external_ticket_ref : null);
   const helpdeskNo = issueTicketNo({ external_ticket_ref: externalRef });
-  if (helpdeskNo && (await store.findIssueByTicketNo(helpdeskNo) || await store.findIssueByExternalTicketRef(helpdeskNo))) {
+  if (helpdeskNo && await store.isTicketNoTaken(helpdeskNo)) {
     return res.status(409).json({ error: `Ticket ${helpdeskNo} already exists` });
   }
 
@@ -544,7 +544,9 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
   if (sent.error) return res.status(400).json({ error: sent.error });
   const loggedAt = new Date().toISOString();
 
-  const id = await store.addIssue({
+  let id;
+  try {
+    id = await store.addIssue({
     ...(helpdeskNo ? { ticket_no: helpdeskNo } : {}),
     title: String(title).trim(),
     description: description != null ? String(description) : null,
@@ -589,7 +591,13 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
       sent.value ? issueEvent(req.user, 'update', 'Logged in PMO') : null,
       assignee ? issueEvent(req.user, 'assign', `Assigned to ${assignee.name}`) : null,
     ].filter(Boolean),
-  });
+    });
+  } catch (e) {
+    if (e?.status === 409 || /already exists/i.test(e?.message || '')) {
+      return res.status(409).json({ error: e.message });
+    }
+    throw e;
+  }
   const issue = await enrichIssue(await loadIssueById(id), req.user);
   await store.appendAuditLog(req.user, {
     action: 'create',
@@ -721,8 +729,7 @@ issuesRouter.put('/:id', async (req, res) => {
       if (!c360No) {
         return res.status(400).json({ error: 'Enter the C360 ticket number, for example EPBT-2026-00045' });
       }
-      const clash = await store.findIssueByTicketNo(c360No) || await store.findIssueByExternalTicketRef(c360No);
-      if (clash && Number(clash.id) !== id) {
+      if (await store.isTicketNoTaken(c360No, { exceptIssueId: id })) {
         return res.status(409).json({ error: `Ticket ${c360No} already exists` });
       }
       if (c360No !== currentRef) {

@@ -1,4 +1,10 @@
 import { nextEticketNo } from '../../lib/issueTicketNo.js';
+import {
+  issueUsesTicketNo,
+  normalizeHelpdeskTicketNo,
+  ticketNosFromAuditSummary,
+  ticketNosFromIssue,
+} from '../../lib/helpdeskTicketNos.js';
 import { normalizeModuleCode, moduleLabelForCode } from '../../lib/epbtModules.js';
 import {
   parseIncidentType,
@@ -16,7 +22,7 @@ import {
   parseBillable,
 } from '../../lib/osticketMap.js';
 import { nextId } from '../runtime/helpers.js';
-import { isDbMode, dbSelect, dbInsert, dbUpdate, dbUpdateWhere, dbDelete, dbDeleteWhere, requireSupabase } from '../runtime/query.js';
+import { isDbMode, dbSelect, dbInsert, dbUpdate, dbUpdateWhere, dbDelete, dbDeleteWhere, dbUpsert, requireSupabase } from '../runtime/query.js';
 
 const ISSUE_PAGE_SIZE = 1000;
 
@@ -95,11 +101,121 @@ export function createIssuesRepository(ctx, getStore) {
     },
 
     async nextIssueTicketNo(moduleCode = 'XXX') {
+      const used = await this.listUsedTicketNos();
       if (!isDbMode()) {
-        return nextEticketNo(getData().issues, moduleCode);
+        return nextEticketNo(getData().issues, moduleCode, used);
       }
-      const rows = await dbSelect('issues_app', { columns: 'ticket_no' });
-      return nextEticketNo(rows, moduleCode);
+      const rows = await dbSelect('issues_app', { columns: 'ticket_no,external_ticket_ref' });
+      return nextEticketNo(rows, moduleCode, used);
+    },
+
+    async listUsedTicketNos() {
+      await this.ensureUsedTicketNos();
+      if (!isDbMode()) {
+        return [...new Set((getData().used_ticket_nos || []).map((n) => normalizeHelpdeskTicketNo(n)).filter(Boolean))];
+      }
+      try {
+        const rows = await dbSelect('helpdesk_used_ticket_nos', { columns: 'ticket_no' });
+        return [...new Set((rows || []).map((r) => normalizeHelpdeskTicketNo(r.ticket_no)).filter(Boolean))];
+      } catch (e) {
+        console.warn('listUsedTicketNos fallback:', e?.message || e);
+        return [];
+      }
+    },
+
+    async rememberTicketNos(values = []) {
+      const nos = [...new Set((values || []).map((n) => normalizeHelpdeskTicketNo(n)).filter(Boolean))];
+      if (!nos.length) return;
+      if (!isDbMode()) {
+        const data = getData();
+        if (!Array.isArray(data.used_ticket_nos)) data.used_ticket_nos = [];
+        const have = new Set(data.used_ticket_nos.map((n) => normalizeHelpdeskTicketNo(n)));
+        nos.forEach((no) => {
+          if (!have.has(no)) data.used_ticket_nos.push(no);
+        });
+        save();
+        return;
+      }
+      try {
+        await dbUpsert(
+          'helpdesk_used_ticket_nos',
+          nos.map((ticket_no) => ({ ticket_no })),
+          { onConflict: 'ticket_no', returning: false },
+        );
+      } catch (e) {
+        console.warn('rememberTicketNos skipped:', e?.message || e);
+      }
+    },
+
+    async ensureUsedTicketNos() {
+      if (this._usedTicketNosReady) return;
+      if (!isDbMode()) {
+        const data = getData();
+        if (!Array.isArray(data.used_ticket_nos)) data.used_ticket_nos = [];
+        const seed = [
+          ...(data.issues || []).flatMap((issue) => ticketNosFromIssue(issue)),
+          ...(data.audit_log || []).flatMap((row) => ticketNosFromAuditSummary(row.summary)),
+        ];
+        this._usedTicketNosReady = true;
+        await this.rememberTicketNos(seed);
+        return;
+      }
+      try {
+        const { getPgPool } = await import('../runtime/pgPool.js');
+        const pool = getPgPool();
+        if (pool) {
+          await pool.query(`
+            create table if not exists public.helpdesk_used_ticket_nos (
+              ticket_no text primary key,
+              remembered_at timestamptz not null default now()
+            );
+            alter table public.helpdesk_used_ticket_nos enable row level security;
+          `);
+        }
+      } catch (e) {
+        console.warn('ensureUsedTicketNos table skipped:', e?.message || e);
+      }
+      try {
+        const [issues, audit] = await Promise.all([
+          dbSelect('issues_app', { columns: 'ticket_no,external_ticket_ref' }),
+          dbSelect('audit_log', { columns: 'summary' }),
+        ]);
+        const seed = [
+          ...(issues || []).flatMap((issue) => ticketNosFromIssue(issue)),
+          ...(audit || []).flatMap((row) => ticketNosFromAuditSummary(row.summary)),
+        ];
+        await this.rememberTicketNos(seed);
+      } catch (e) {
+        console.warn('ensureUsedTicketNos backfill skipped:', e?.message || e);
+      }
+      this._usedTicketNosReady = true;
+    },
+
+    async findIssueByAnyTicketNo(ticketNo, { exceptIssueId } = {}) {
+      const wanted = normalizeHelpdeskTicketNo(ticketNo);
+      if (!wanted) return null;
+      const rows = !isDbMode()
+        ? (getData().issues || [])
+        : await dbSelect('issues_app', { order: 'id' });
+      return (rows || []).find((issue) => {
+        if (exceptIssueId != null && Number(issue.id) === Number(exceptIssueId)) return false;
+        return issueUsesTicketNo(issue, wanted);
+      }) || null;
+    },
+
+    async isTicketNoTaken(ticketNo, { exceptIssueId } = {}) {
+      const wanted = normalizeHelpdeskTicketNo(ticketNo);
+      if (!wanted) return false;
+      const live = await this.findIssueByAnyTicketNo(wanted, { exceptIssueId });
+      if (live) return true;
+      const used = await this.listUsedTicketNos();
+      if (!used.includes(wanted)) return false;
+      // A reserved number that still belongs to this same ticket is not a clash.
+      if (exceptIssueId != null) {
+        const own = await this.findIssueById(exceptIssueId);
+        if (own && issueUsesTicketNo(own, wanted)) return false;
+      }
+      return true;
     },
 
     async findIssueByTicketNo(ticketNo) {
@@ -178,6 +294,12 @@ export function createIssuesRepository(ctx, getStore) {
         ? row.intake_channel
         : parseIntakeChannel(row.intake_channel);
       const ticket_no = row.ticket_no || await store.nextIssueTicketNo(moduleCode);
+      if (await store.isTicketNoTaken(ticket_no) || (row.external_ticket_ref && await store.isTicketNoTaken(row.external_ticket_ref))) {
+        const clash = ticket_no || row.external_ticket_ref;
+        const err = new Error(`Ticket ${clash} already exists`);
+        err.status = 409;
+        throw err;
+      }
       const issue = {
         ticket_no,
         title: String(row.title || '').trim(),
@@ -238,9 +360,11 @@ export function createIssuesRepository(ctx, getStore) {
         const id = nextId(data.issues);
         data.issues.push({ id, ...issue });
         save();
+        await store.rememberTicketNos(ticketNosFromIssue(issue));
         return id;
       }
       const saved = await dbInsert('issues_app', issue);
+      await store.rememberTicketNos(ticketNosFromIssue(saved || issue));
       return saved.id;
     },
 
@@ -285,6 +409,7 @@ export function createIssuesRepository(ctx, getStore) {
         }
         data.issues[i] = next;
         save();
+        await this.rememberTicketNos(ticketNosFromIssue(next));
         return true;
       }
 
@@ -307,6 +432,7 @@ export function createIssuesRepository(ctx, getStore) {
         next.resolved_at = null;
       }
       const saved = await dbUpdate('issues_app', +id, next);
+      if (saved) await this.rememberTicketNos([...ticketNosFromIssue(cur), ...ticketNosFromIssue(saved)]);
       return Boolean(saved);
     },
 
@@ -319,6 +445,7 @@ export function createIssuesRepository(ctx, getStore) {
         if (!data.issues) return false;
         const i = data.issues.findIndex((row) => Number(row.id) === issueId);
         if (i === -1) return false;
+        await this.rememberTicketNos(ticketNosFromIssue(data.issues[i]));
         data.issues.splice(i, 1);
         if (data.attachments) {
           data.attachments = data.attachments.filter(
@@ -336,6 +463,7 @@ export function createIssuesRepository(ctx, getStore) {
 
       const existing = await dbSelect('issues_app', { filters: { id: issueId }, maybeSingle: true });
       if (!existing) return false;
+      await this.rememberTicketNos(ticketNosFromIssue(existing));
       try {
         await dbDeleteWhere('attachments_app', { entity_type: 'issue', entity_id: issueId });
       } catch (e) {

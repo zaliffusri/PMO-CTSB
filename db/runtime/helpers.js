@@ -21,6 +21,7 @@ export function emptyData() {
     settings: defaultSettings(),
     audit_log: [],
     issues: [],
+    used_ticket_nos: [],
     notifications: [],
     backlogs: [],
     project_phases: [],
