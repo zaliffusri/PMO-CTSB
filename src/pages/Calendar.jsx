@@ -17,6 +17,7 @@ import { prepareAttachmentUpload } from '../lib/attachmentUpload.js';
 import { useCalendarActivities } from '../hooks/useCalendarActivities';
 import { activityLogicalGroupKey } from '../../lib/activityLogicalGroup.js';
 import { canEditCalendarUser, normalizeRole, PMO_ROLES } from '../../lib/permissions.js';
+import { activityIncludesPerson, calendarPersonIdForUser, defaultCalendarPersonFilter } from '../../lib/calendarPersonFilter.js';
 import {
   DEFAULT_ACTIVITY_SITE_LOCATIONS,
   composeLocation,
@@ -117,14 +118,29 @@ export default function Calendar() {
         console.warn('Calendar people sync skipped', syncErr?.message || syncErr);
       }
     }
-    return Array.isArray(roster) ? roster : [];
-  }, [canSyncRoster]);
+    roster = Array.isArray(roster) ? roster : [];
+    if (calendarPersonIdForUser(user, roster) == null) {
+      try {
+        const allPeople = await api.people.list();
+        const mineId = calendarPersonIdForUser(user, Array.isArray(allPeople) ? allPeople : []);
+        const mine = (Array.isArray(allPeople) ? allPeople : []).find((p) => Number(p.id) === Number(mineId));
+        if (mine && !roster.some((p) => Number(p.id) === Number(mine.id))) {
+          roster = [...roster, mine];
+        }
+      } catch (lookupErr) {
+        console.warn('Calendar self roster lookup skipped', lookupErr?.message || lookupErr);
+      }
+    }
+    return roster;
+  }, [canSyncRoster, user]);
 
   /** Day of month (1–31) when the "all activities for this day" sheet is open. */
   const [dayListDay, setDayListDay] = useState(null);
   const [typeFilter, setTypeFilter] = useState('all');
-  /** '' = all people; otherwise people.id of an assignee who joined the activity. */
-  const [personFilter, setPersonFilter] = useState('');
+  /** null until roster is ready; '' = all people; otherwise people.id of an assignee who joined. */
+  const [personFilter, setPersonFilter] = useState(null);
+  const [rosterReady, setRosterReady] = useState(false);
+  const personFilterInitialized = useRef(false);
   const { pending: mutating, run: runMutation } = useSubmitLock();
 
   const { rangeStartIso, rangeEndExclusiveIso } = useMemo(() => getMonthRange(year, month), [year, month]);
@@ -151,9 +167,11 @@ export default function Calendar() {
         if (!cancelled) {
           setPeople(roster);
           setProjects(Array.isArray(pr) ? pr : []);
+          setRosterReady(true);
         }
       } catch (e) {
         console.error(e);
+        if (!cancelled) setRosterReady(true);
       }
     })();
     return () => {
@@ -209,19 +227,16 @@ export default function Calendar() {
 
   const groupedCalendarActivities = useMemo(() => groupActivitiesForCalendar(activities), [activities]);
 
-  const activityIncludesPerson = useCallback((activity, personId) => {
-    if (personId == null || personId === '') return true;
-    const wanted = Number(personId);
-    if (!Number.isFinite(wanted)) return true;
-    const ids = Array.isArray(activity.person_ids) && activity.person_ids.length
-      ? activity.person_ids
-      : (activity.person_id != null ? [activity.person_id] : []);
-    if (ids.some((id) => Number(id) === wanted)) return true;
-    // Legacy rows may store users_app.id; match via roster user_id.
-    const person = people.find((p) => Number(p.id) === wanted);
-    if (person?.user_id != null && ids.some((id) => Number(id) === Number(person.user_id))) return true;
-    return false;
-  }, [people]);
+  const myPersonId = useMemo(() => calendarPersonIdForUser(user, people), [user, people]);
+  const defaultPersonFilter = useMemo(
+    () => defaultCalendarPersonFilter(user, people),
+    [user, people],
+  );
+
+  const activityMatchesPerson = useCallback(
+    (activity, personId) => activityIncludesPerson(activity, personId, people),
+    [people],
+  );
 
   const projectFilterId = useMemo(() => {
     const raw = searchParams.get('project') || searchParams.get('project_id') || '';
@@ -242,9 +257,10 @@ export default function Calendar() {
   }, [groupedCalendarActivities, projectFilterId]);
 
   const personFilteredActivities = useMemo(() => {
+    if (personFilter == null) return [];
     if (!personFilter) return projectFilteredActivities;
-    return projectFilteredActivities.filter((a) => activityIncludesPerson(a, personFilter));
-  }, [projectFilteredActivities, personFilter, activityIncludesPerson]);
+    return projectFilteredActivities.filter((a) => activityMatchesPerson(a, personFilter));
+  }, [projectFilteredActivities, personFilter, activityMatchesPerson]);
 
   const filteredCalendarActivities = useMemo(() => {
     if (typeFilter === 'all') return personFilteredActivities;
@@ -284,8 +300,14 @@ export default function Calendar() {
         byId.set(n, { id: n, name: names[idx] || names[0] || `Person #${n}` });
       });
     });
-    return [...byId.values()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-  }, [people, projectFilteredActivities]);
+    return [...byId.values()].sort((a, b) => {
+      if (myPersonId != null) {
+        if (Number(a.id) === Number(myPersonId)) return -1;
+        if (Number(b.id) === Number(myPersonId)) return 1;
+      }
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+  }, [people, projectFilteredActivities, myPersonId]);
 
   const selectedPersonLabel = useMemo(() => {
     if (!personFilter) return '';
@@ -294,7 +316,7 @@ export default function Calendar() {
   }, [personFilter, personFilterOptions]);
 
   const monthStats = useMemo(() => {
-    const statsSource = projectFilterId ? projectFilteredActivities : groupedCalendarActivities;
+    const statsSource = personFilteredActivities;
     const total = statsSource.length;
     let daysWithEvents = 0;
     const typeCounts = {};
@@ -310,7 +332,7 @@ export default function Calendar() {
       daysWithEvents,
       topType: topEntry ? { type: topEntry[0], count: topEntry[1] } : null,
     };
-  }, [groupedCalendarActivities, projectFilteredActivities, projectFilterId, year, month]);
+  }, [personFilteredActivities, year, month]);
 
   useEffect(() => {
     if (detailActivityId == null) return;
@@ -361,6 +383,8 @@ export default function Calendar() {
           pendingOpenMonthRef.current = { year, month };
         }
         setTypeFilter('all');
+        personFilterInitialized.current = true;
+        setPersonFilter('');
         setDayListDay(null);
         setPendingOpenActivityId(aid);
       } catch {
@@ -419,9 +443,19 @@ export default function Calendar() {
   }, [filteredCalendarActivities, year, month]);
 
   useEffect(() => {
+    if (!rosterReady || personFilterInitialized.current) return;
+    setPersonFilter(defaultPersonFilter);
+    personFilterInitialized.current = true;
+  }, [rosterReady, defaultPersonFilter]);
+
+  useEffect(() => {
     setDayListDay(null);
     setTypeFilter('all');
-    setPersonFilter('');
+    if (personFilterInitialized.current && pendingOpenActivityId == null) {
+      setPersonFilter(defaultPersonFilter);
+    }
+    // Reset type when the visible month changes; keep deep-link person filter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [year, month]);
 
   const submit = async (e) => {
@@ -1451,10 +1485,12 @@ export default function Calendar() {
         detailActivityId={detailActivityId}
         typeFilter={typeFilter}
         setTypeFilter={setTypeFilter}
-        personFilter={personFilter}
+        personFilter={personFilter ?? ''}
         setPersonFilter={setPersonFilter}
         personFilterOptions={personFilterOptions}
         selectedPersonLabel={selectedPersonLabel}
+        defaultPersonFilter={defaultPersonFilter}
+        myPersonId={myPersonId}
         groupedCalendarActivities={personFilteredActivities}
         filteredCalendarActivities={filteredCalendarActivities}
         isToday={isToday}

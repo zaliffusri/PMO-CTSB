@@ -307,6 +307,14 @@ export const STRINGS = {
     'cal.activeDays': 'Active days',
     'cal.topType': 'Top type',
     'cal.topTypeCount': 'Top type ({n})',
+    'cal.person': 'Person',
+    'cal.allPeople': 'All people',
+    'cal.me': 'Me',
+    'cal.filterByPerson': 'Filter activities by person who joined',
+    'cal.clearFilters': 'Clear filters',
+    'cal.noActivitiesForPerson': 'No activities for {name} this month.',
+    'cal.noTypeForPerson': 'No {type} activities for {name} this month.',
+    'cal.noTypeThisMonth': 'No {type} activities this month.',
 
     'activity.system': 'System',
 
@@ -658,6 +666,14 @@ export const STRINGS = {
     'cal.activeDays': 'Hari aktif',
     'cal.topType': 'Jenis utama',
     'cal.topTypeCount': 'Jenis utama ({n})',
+    'cal.person': 'Orang',
+    'cal.allPeople': 'Semua orang',
+    'cal.me': 'Saya',
+    'cal.filterByPerson': 'Tapis aktiviti mengikut orang yang terlibat',
+    'cal.clearFilters': 'Kosongkan penapis',
+    'cal.noActivitiesForPerson': 'Tiada aktiviti untuk {name} bulan ini.',
+    'cal.noTypeForPerson': 'Tiada aktiviti {type} untuk {name} bulan ini.',
+    'cal.noTypeThisMonth': 'Tiada aktiviti {type} bulan ini.',
 
     'activity.system': 'Sistem',
 

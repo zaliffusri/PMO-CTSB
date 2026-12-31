@@ -10,6 +10,7 @@ import {
   activityTypeLabel,
 } from '../../utils/calendarUtils.js';
 import CalendarActivityChip from './CalendarActivityChip.jsx';
+import { useLocale } from '../../context/LocaleContext';
 
 export default function CalendarMonthGrid({
   year,
@@ -25,6 +26,8 @@ export default function CalendarMonthGrid({
   setPersonFilter,
   personFilterOptions = [],
   selectedPersonLabel = '',
+  defaultPersonFilter = '',
+  myPersonId = null,
   groupedCalendarActivities,
   filteredCalendarActivities,
   isToday,
@@ -36,6 +39,7 @@ export default function CalendarMonthGrid({
   toggleActivityDetail,
   onOpenDayList,
 }) {
+  const { t } = useLocale();
   return (
     <div style={card} className="calendar-card calendar-shell">
       <div className="calendar-nav">
@@ -60,19 +64,23 @@ export default function CalendarMonthGrid({
 
       <div className="calendar-filters">
         <label className="calendar-person-filter">
-          <span className="calendar-person-filter__label">Person</span>
+          <span className="calendar-person-filter__label">{t('cal.person')}</span>
           <select
             value={personFilter}
             onChange={(e) => setPersonFilter?.(e.target.value)}
-            aria-label="Filter activities by person who joined"
+            aria-label={t('cal.filterByPerson')}
           >
-            <option value="">All people</option>
-            {personFilterOptions.map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                {p.name || `Person #${p.id}`}
-                {p.email ? ` (${p.email})` : ''}
-              </option>
-            ))}
+            <option value="">{t('cal.allPeople')}</option>
+            {personFilterOptions.map((p) => {
+              const name = p.name || `Person #${p.id}`;
+              const mine = myPersonId != null && Number(p.id) === Number(myPersonId);
+              return (
+                <option key={p.id} value={String(p.id)}>
+                  {mine ? `${t('cal.me')} · ${name}` : name}
+                  {p.email ? ` (${p.email})` : ''}
+                </option>
+              );
+            })}
           </select>
         </label>
       </div>
@@ -196,19 +204,19 @@ export default function CalendarMonthGrid({
           {filteredCalendarActivities.length === 0 && (typeFilter !== 'all' || personFilter) && (
             <p className="calendar-filter-empty">
               {personFilter && typeFilter !== 'all'
-                ? `No ${activityTypeLabel(typeFilter)} activities for ${selectedPersonLabel || 'this person'} this month.`
+                ? t('cal.noTypeForPerson', { type: activityTypeLabel(typeFilter), name: selectedPersonLabel || 'this person' })
                 : personFilter
-                  ? `No activities for ${selectedPersonLabel || 'this person'} this month.`
-                  : `No ${activityTypeLabel(typeFilter)} activities this month.`}
+                  ? t('cal.noActivitiesForPerson', { name: selectedPersonLabel || 'this person' })
+                  : t('cal.noTypeThisMonth', { type: activityTypeLabel(typeFilter) })}
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
                 onClick={() => {
                   setTypeFilter('all');
-                  setPersonFilter?.('');
+                  setPersonFilter?.(defaultPersonFilter);
                 }}
               >
-                Clear filters
+                {t('cal.clearFilters')}
               </button>
             </p>
           )}
