@@ -233,9 +233,27 @@ export default function Calendar() {
     [user, people],
   );
 
+  const knownRosterIds = useMemo(() => {
+    const ids = new Set();
+    people.forEach((p) => {
+      const n = Number(p?.id);
+      if (Number.isFinite(n)) ids.add(n);
+    });
+    groupedCalendarActivities.forEach((a) => {
+      const raw = Array.isArray(a.person_ids) && a.person_ids.length
+        ? a.person_ids
+        : (a.person_id != null ? [a.person_id] : []);
+      raw.forEach((id) => {
+        const n = Number(id);
+        if (Number.isFinite(n)) ids.add(n);
+      });
+    });
+    return ids;
+  }, [people, groupedCalendarActivities]);
+
   const activityMatchesPerson = useCallback(
-    (activity, personId) => activityIncludesPerson(activity, personId, people),
-    [people],
+    (activity, personId) => activityIncludesPerson(activity, personId, people, knownRosterIds),
+    [people, knownRosterIds],
   );
 
   const projectFilterId = useMemo(() => {
