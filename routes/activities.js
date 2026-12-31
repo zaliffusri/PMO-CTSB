@@ -140,7 +140,7 @@ async function buildPersonNameCache() {
   return cache;
 }
 
-/** Map project_id → client short_code (one client per project). */
+/** Map project_id → first linked client short_code. */
 async function buildClientShortCodeByProjectId(projectIds) {
   if (typeof store.buildClientShortCodeMapForProjects === 'function') {
     return store.buildClientShortCodeMapForProjects(projectIds);

@@ -73,7 +73,7 @@ function editFormFrom(p) {
     start_date: day(p?.start_date),
     end_date: day(p?.end_date),
     client_ids: Array.isArray(p?.client_ids)
-      ? p.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid)).slice(0, 1)
+      ? p.client_ids.map((cid) => Number(cid)).filter((cid) => Number.isFinite(cid))
       : p?.client_id
         ? [Number(p.client_id)]
         : [],
@@ -665,8 +665,13 @@ function ProjectDetail() {
               {project.classification && (
                 <span className="project-meta-chip" title="Primary delivery scope">{deliveryScopeLabel(project.classification)}</span>
               )}
-              {project.client_name && (
-                <span className="project-meta-chip">Client: {project.client_name}</span>
+              {projectClientNames.length === 1 && (
+                <span className="project-meta-chip">Client: {projectClientNames[0]}</span>
+              )}
+              {projectClientNames.length > 1 && (
+                <span className="project-meta-chip" title={projectClientNames.join(', ')}>
+                  Clients: {projectClientNames.length}
+                </span>
               )}
               {(project.start_date || project.end_date) && (
                 <span className="project-meta-chip">
@@ -1003,7 +1008,7 @@ function ProjectDetail() {
                   />
                 </label>
                 <div className="project-details-item project-details-item--wide">
-                  <span className="project-details-item__label">Client</span>
+                  <span className="project-details-item__label">Clients</span>
                   <ClientMultiSelect
                     clients={clients}
                     value={editForm.client_ids}
@@ -1012,6 +1017,7 @@ function ProjectDetail() {
                     loading={clientsLoading}
                     error={clientsError}
                     onRetry={loadClients}
+                    multiple
                   />
                 </div>
               </div>
@@ -1084,10 +1090,17 @@ function ProjectDetail() {
                 <dd>{formatProjectDate(project.end_date) || <span className="project-details-item__muted">Not set</span>}</dd>
               </div>
               <div className="project-details-item project-details-item--wide">
-                <dt>Client</dt>
+                <dt>Clients</dt>
                 <dd>
                   {projectClientNames.length ? (
-                    <Link to="/clients" className="pmo-link-strong">{projectClientNames[0]}</Link>
+                    <span className="project-client-names">
+                      {projectClientNames.map((name, idx) => (
+                        <span key={`${name}-${idx}`}>
+                          {idx > 0 ? ', ' : ''}
+                          <Link to="/clients" className="pmo-link-strong">{name}</Link>
+                        </span>
+                      ))}
+                    </span>
                   ) : (
                     <span className="project-details-item__muted">No company linked</span>
                   )}
@@ -1407,7 +1420,11 @@ function ProjectDetail() {
 
       {activeTab === 'helpdesk' && (
         <div className="ui-card section-card project-panel-card">
-          <ProjectHelpdeskPanel issues={issues} loading={issuesLoading} />
+          <ProjectHelpdeskPanel
+            issues={issues}
+            loading={issuesLoading}
+            projectClients={project?.clients || []}
+          />
         </div>
       )}
 

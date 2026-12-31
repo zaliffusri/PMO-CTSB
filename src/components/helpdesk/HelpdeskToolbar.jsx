@@ -18,6 +18,9 @@ export default function HelpdeskToolbar({
   onModuleFilterChange,
   incidentFilter,
   onIncidentFilterChange,
+  clientFilter,
+  onClientFilterChange,
+  clients = [],
   slaFilter,
   onSlaFilterChange,
   sortBy,
@@ -77,6 +80,16 @@ export default function HelpdeskToolbar({
             <option value="all">All modules</option>
             {epbtModules.map((m) => (
               <option key={m.code} value={m.code}>{m.code} — {m.label}</option>
+            ))}
+          </select>
+        </label>
+        <label className="module-toolbar__field">
+          <span className="module-toolbar__label">Client</span>
+          <select className="form-field__input helpdesk-filter-input" value={clientFilter} onChange={(e) => onClientFilterChange(e.target.value)}>
+            <option value="all">All clients</option>
+            <option value="none">No client</option>
+            {(clients || []).map((c) => (
+              <option key={c.id} value={String(c.id)}>{c.name}</option>
             ))}
           </select>
         </label>

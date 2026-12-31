@@ -1,8 +1,9 @@
+import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 /**
  * Pick client company(ies) for a project.
- * Default is single-select (one client per project). Pass multiple={true} only if needed.
+ * Default is multi-select so one project can cover many councils.
  */
 export default function ClientMultiSelect({
   clients,
@@ -13,13 +14,22 @@ export default function ClientMultiSelect({
   loading = false,
   error = '',
   onRetry,
-  multiple = false,
+  multiple = true,
 }) {
+  const [query, setQuery] = useState('');
   const selectedIds = (value || [])
     .map((id) => Number(id))
     .filter((id) => Number.isFinite(id));
   const selectedId = multiple ? null : (selectedIds[0] ?? null);
   const selected = new Set(selectedIds);
+
+  const visibleClients = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const rows = clients || [];
+    if (!q) return rows;
+    return rows.filter((c) => String(c.name || '').toLowerCase().includes(q)
+      || String(c.short_code || '').toLowerCase().includes(q));
+  }, [clients, query]);
 
   const selectOne = (clientId) => {
     const id = Number(clientId);
@@ -73,63 +83,92 @@ export default function ClientMultiSelect({
     ? 'client-picker-list'
     : 'client-picker-list client-picker-list--compact';
 
+  const search = clients.length > 8 ? (
+    <input
+      type="search"
+      className="form-field__input client-picker-search"
+      value={query}
+      onChange={(e) => setQuery(e.target.value)}
+      placeholder="Search clients…"
+      aria-label="Search clients"
+    />
+  ) : null;
+
   if (!multiple) {
     return (
-      <div className={listClass} role="radiogroup" aria-label="Client company">
-        <label className="client-picker-item" htmlFor={`${idPrefix}-none`}>
-          <input
-            type="radio"
-            id={`${idPrefix}-none`}
-            name={`${idPrefix}-single`}
-            checked={selectedId == null}
-            onChange={() => onChange([])}
-            className="client-picker-item__check"
-          />
-          <span className="client-picker-item__name">No client</span>
-        </label>
-        {clients.map((c) => {
-          const cid = Number(c.id);
-          return (
-            <label key={c.id} className="client-picker-item" htmlFor={`${idPrefix}-${c.id}`}>
-              <input
-                type="radio"
-                id={`${idPrefix}-${c.id}`}
-                name={`${idPrefix}-single`}
-                checked={selectedId === cid}
-                onChange={() => selectOne(cid)}
-                className="client-picker-item__check"
-              />
-              <span className="client-picker-item__name">{c.name}</span>
-              {variant === 'picker' && selectedId === cid && (
-                <span className="client-picker-item__badge">Selected</span>
-              )}
-            </label>
-          );
-        })}
+      <div className="client-picker">
+        {search}
+        <div className={listClass} role="radiogroup" aria-label="Client company">
+          <label className="client-picker-item" htmlFor={`${idPrefix}-none`}>
+            <input
+              type="radio"
+              id={`${idPrefix}-none`}
+              name={`${idPrefix}-single`}
+              checked={selectedId == null}
+              onChange={() => onChange([])}
+              className="client-picker-item__check"
+            />
+            <span className="client-picker-item__name">No client</span>
+          </label>
+          {visibleClients.map((c) => {
+            const cid = Number(c.id);
+            return (
+              <label key={c.id} className="client-picker-item" htmlFor={`${idPrefix}-${c.id}`}>
+                <input
+                  type="radio"
+                  id={`${idPrefix}-${c.id}`}
+                  name={`${idPrefix}-single`}
+                  checked={selectedId === cid}
+                  onChange={() => selectOne(cid)}
+                  className="client-picker-item__check"
+                />
+                <span className="client-picker-item__name">{c.name}</span>
+                {variant === 'picker' && selectedId === cid && (
+                  <span className="client-picker-item__badge">Selected</span>
+                )}
+              </label>
+            );
+          })}
+        </div>
       </div>
     );
   }
 
   return (
-    <div className={listClass}>
-      {clients.map((c) => {
-        const cid = Number(c.id);
-        return (
-          <label key={c.id} className="client-picker-item" htmlFor={`${idPrefix}-${c.id}`}>
-            <input
-              type="checkbox"
-              id={`${idPrefix}-${c.id}`}
-              checked={selected.has(cid)}
-              onChange={() => toggleMany(cid)}
-              className="client-picker-item__check"
-            />
-            <span className="client-picker-item__name">{c.name}</span>
-            {variant === 'picker' && selected.has(cid) && (
-              <span className="client-picker-item__badge">Selected</span>
-            )}
-          </label>
-        );
-      })}
+    <div className="client-picker">
+      <div className="client-picker__toolbar">
+        {search}
+        <p className="client-picker__count">{selected.size} selected</p>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange(clients.map((c) => Number(c.id)).filter(Number.isFinite))}>
+          Select all
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onChange([])}>
+          Clear
+        </button>
+      </div>
+      <div className={listClass} role="group" aria-label="Client companies">
+        {visibleClients.map((c) => {
+          const cid = Number(c.id);
+          return (
+            <label key={c.id} className="client-picker-item" htmlFor={`${idPrefix}-${c.id}`}>
+              <input
+                type="checkbox"
+                id={`${idPrefix}-${c.id}`}
+                checked={selected.has(cid)}
+                onChange={() => toggleMany(cid)}
+                className="client-picker-item__check"
+              />
+              <span className="client-picker-item__name">{c.name}</span>
+              {variant === 'picker' && selected.has(cid) && (
+                <span className="client-picker-item__badge">Selected</span>
+              )}
+            </label>
+          );
+        })}
+        {!visibleClients.length && (
+          <p className="client-picker-empty__hint">No clients match this search.</p>
+        )}
+      </div>
     </div>
   );
 }

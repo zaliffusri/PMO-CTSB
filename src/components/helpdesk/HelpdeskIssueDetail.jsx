@@ -27,6 +27,7 @@ import { formatAuditWhen, toApiDateTimeValue, toDatetimeLocalValue } from '../..
 import HelpdeskActivity from './HelpdeskActivity';
 import HelpdeskCategoryFields from './HelpdeskCategoryFields';
 import HelpdeskFeedback from './HelpdeskFeedback';
+import { clientsForTicket, nextClientIdForProject } from '../../../lib/helpdeskClients.js';
 
 export default function HelpdeskIssueDetail({
   issue,
@@ -86,6 +87,14 @@ export default function HelpdeskIssueDetail({
 
   const canOpenTask = linked && issue.backlog_task_id
     && projects.some((p) => Number(p.id) === Number(issue.backlog_project_id));
+  const selectedProject = (projects || []).find((p) => String(p.id) === String(projectId || issue.project_id));
+  const clientOptions = clientsForTicket(selectedProject, clients, clientId || issue.client_id);
+
+  const changeProject = (nextProjectId) => {
+    setProjectId(nextProjectId);
+    const project = (projects || []).find((p) => String(p.id) === String(nextProjectId));
+    setClientId(nextClientIdForProject(project, clientId));
+  };
 
   /** Save pending edits. Resolves to the latest ticket, or null when saving failed. */
   const commitUpdates = async ({ includeStatus = true } = {}) => {
@@ -468,7 +477,7 @@ export default function HelpdeskIssueDetail({
                   {!linked && (
                     <div className="form-field">
                       <label className="form-field__label">Project</label>
-                      <select className="form-field__input" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+                      <select className="form-field__input" value={projectId} onChange={(e) => changeProject(e.target.value)}>
                         <option value="">— None —</option>
                         {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
@@ -478,7 +487,7 @@ export default function HelpdeskIssueDetail({
                     <label className="form-field__label">Client</label>
                     <select className="form-field__input" value={clientId} onChange={(e) => setClientId(e.target.value)}>
                       <option value="">— None —</option>
-                      {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      {clientOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                   </div>
                 </>

@@ -6,6 +6,7 @@ import { C360_TICKET_PATTERN } from '../../../lib/c360.js';
 import { useEpbtModules } from '../../hooks/useEpbtModules.js';
 import { toDatetimeLocalValue } from '../../utils/calendarUtils';
 import HelpdeskCategoryFields from './HelpdeskCategoryFields';
+import { clientsForTicket, nextClientIdForProject } from '../../../lib/helpdeskClients.js';
 
 export default function HelpdeskCreateForm({
   form,
@@ -21,6 +22,8 @@ export default function HelpdeskCreateForm({
   const setField = (key, value) => onFormChange((f) => ({ ...f, [key]: value }));
   const { modules: epbtModules } = useEpbtModules();
   const fromC360 = Boolean(form.external_ticket_ref.trim());
+  const selectedProject = (projects || []).find((p) => String(p.id) === String(form.project_id));
+  const clientOptions = clientsForTicket(selectedProject, clients, form.client_id);
 
   return (
     <div className="modal-backdrop" role="presentation" onClick={(e) => e.target === e.currentTarget && !saving && onCancel()}>
@@ -123,11 +126,11 @@ export default function HelpdeskCreateForm({
                   value={form.project_id}
                   onChange={(e) => {
                     const projectId = e.target.value;
-                    const ids = projects.find((p) => String(p.id) === projectId)?.client_ids || [];
+                    const project = projects.find((p) => String(p.id) === projectId);
                     onFormChange((f) => ({
                       ...f,
                       project_id: projectId,
-                      client_id: !f.client_id && ids.length === 1 ? String(ids[0]) : f.client_id,
+                      client_id: nextClientIdForProject(project, f.client_id),
                     }));
                   }}
                 >
@@ -139,7 +142,7 @@ export default function HelpdeskCreateForm({
                 <label className="form-field__label" htmlFor="issue-client">Client</label>
                 <select id="issue-client" className="form-field__input" value={form.client_id} onChange={(e) => setField('client_id', e.target.value)}>
                   <option value="">— Select client —</option>
-                  {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {clientOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </div>
               <div className="form-field">

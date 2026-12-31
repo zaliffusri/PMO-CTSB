@@ -34,6 +34,7 @@ export default function Issues() {
   const [levelFilter, setLevelFilter] = useState('all');
   const [moduleFilter, setModuleFilter] = useState('all');
   const [incidentFilter, setIncidentFilter] = useState('all');
+  const [clientFilter, setClientFilter] = useState('all');
   const [slaFilter, setSlaFilter] = useState('all');
   const [sortBy, setSortBy] = useState('default');
   const [searchQuery, setSearchQuery] = useState('');
@@ -142,6 +143,8 @@ export default function Issues() {
     if (levelFilter !== 'all') list = list.filter((i) => i.helpdesk_stage === levelFilter);
     if (moduleFilter !== 'all') list = list.filter((i) => (i.module_code || 'XXX') === moduleFilter);
     if (incidentFilter !== 'all') list = list.filter((i) => (i.category || 'other') === incidentFilter);
+    if (clientFilter === 'none') list = list.filter((i) => i.client_id == null || i.client_id === '');
+    else if (clientFilter !== 'all') list = list.filter((i) => String(i.client_id) === String(clientFilter));
     list = sortBySla(filterBySla(list, slaFilter), sortBy);
     const q = searchQuery.trim().toLowerCase();
     if (q) {
@@ -159,13 +162,14 @@ export default function Issues() {
       ));
     }
     return list;
-  }, [issues, filter, levelFilter, moduleFilter, incidentFilter, slaFilter, sortBy, searchQuery]);
+  }, [issues, filter, levelFilter, moduleFilter, incidentFilter, clientFilter, slaFilter, sortBy, searchQuery]);
 
   const hasExtraFilters = levelFilter !== 'all'
     || slaFilter !== 'all'
     || sortBy !== 'default'
     || moduleFilter !== 'all'
     || incidentFilter !== 'all'
+    || clientFilter !== 'all'
     || filter !== 'active'
     || searchQuery.trim() !== '';
 
@@ -174,6 +178,7 @@ export default function Issues() {
     setLevelFilter('all');
     setModuleFilter('all');
     setIncidentFilter('all');
+    setClientFilter('all');
     setSlaFilter('all');
     setSortBy('default');
     setSearchQuery('');
@@ -234,6 +239,9 @@ export default function Issues() {
         onModuleFilterChange={setModuleFilter}
         incidentFilter={incidentFilter}
         onIncidentFilterChange={setIncidentFilter}
+        clientFilter={clientFilter}
+        onClientFilterChange={setClientFilter}
+        clients={clients}
         slaFilter={slaFilter}
         onSlaFilterChange={setSlaFilter}
         sortBy={sortBy}

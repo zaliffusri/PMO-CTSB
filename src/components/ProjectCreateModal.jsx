@@ -463,7 +463,7 @@ export default function ProjectCreateModal({
               </div>
 
               <div className="form-field">
-                <label className="form-field__label">Client company</label>
+                <label className="form-field__label">Client companies</label>
                 <ClientMultiSelect
                   clients={clients}
                   value={form.client_ids}
@@ -473,6 +473,7 @@ export default function ProjectCreateModal({
                   loading={clientsLoading}
                   error={clientsError}
                   onRetry={onRetryClients}
+                  multiple
                 />
               </div>
 
@@ -485,7 +486,7 @@ export default function ProjectCreateModal({
                   <div><dt>Status</dt><dd>{STATUS_OPTIONS.find((s) => s.id === form.status)?.label}</dd></div>
                   <div><dt>Timeline</dt><dd>{formatPreviewDate(form.start_date)} → {formatPreviewDate(form.end_date)}</dd></div>
                   <div><dt>Program</dt><dd>{form.program_name.trim() || '—'}</dd></div>
-                  <div><dt>Client</dt><dd>{clientNames.length ? clientNames[0] : 'None linked'}</dd></div>
+                  <div><dt>Clients</dt><dd>{clientNames.length ? clientNames.join(', ') : 'None linked'}</dd></div>
                   {form.contract_ref.trim() && <div><dt>Reference</dt><dd>{form.contract_ref.trim()}</dd></div>}
                   {template && <div><dt>Template</dt><dd>{template.label}</dd></div>}
                 </dl>

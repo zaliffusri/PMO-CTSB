@@ -281,8 +281,7 @@ export function createClientsRepository(ctx, getStore) {
       } catch (e) {
         console.warn('projectWithClients failed:', e?.message || e);
       }
-      // One client per project — keep the first linked company if older data has more.
-      clients = (clients || []).slice(0, 1);
+      clients = clients || [];
       const client_ids = clients.map((c) => c.id);
       const client_name = formatClientNames(clients);
       const { client_id: _legacy, ...rest } = project;
