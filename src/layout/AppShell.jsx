@@ -6,7 +6,8 @@ import NavIcon from '../components/NavIcon';
 import UserAvatar from '../components/UserAvatar';
 import ThemeToggle from '../components/ThemeToggle';
 import { useBranding } from '../context/BrandingContext';
-import { canViewFinance, isHrCalendarOnly } from '../../lib/permissions.js';
+import { isHrCalendarOnly } from '../../lib/permissions.js';
+import { canAccessModule } from '../../lib/rbac.js';
 import { TIMESHEETS_ENABLED } from '../../lib/hoursUtils.js';
 import { pageTitle } from '../navigation/pageTitles.js';
 import PartnerLogos from '../components/PartnerLogos';
@@ -53,9 +54,23 @@ export default function AppShell({ children }) {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const isAdmin = user?.role === 'admin';
+  const isAdmin = canAccessModule(user, 'settings');
   const hrOnly = isHrCalendarOnly(user);
-  const showFinance = canViewFinance(user);
+  const showDashboard = canAccessModule(user, 'dashboard');
+  const showSearch = canAccessModule(user, 'search');
+  const showReports = canAccessModule(user, 'reports');
+  const showFinance = canAccessModule(user, 'finance');
+  const showProjects = canAccessModule(user, 'projects');
+  const showHelpdesk = canAccessModule(user, 'helpdesk');
+  const showMyWork = canAccessModule(user, 'myWork');
+  const showClients = canAccessModule(user, 'clients');
+  const showCalendar = canAccessModule(user, 'calendar');
+  const showGantt = canAccessModule(user, 'gantt');
+  const showTeam = canAccessModule(user, 'team');
+  const showUsers = canAccessModule(user, 'users');
+  const showHistory = canAccessModule(user, 'history');
+  const showOverview = showDashboard || showSearch || showReports || showFinance;
+  const showDelivery = showProjects || showHelpdesk || showMyWork || showClients || showCalendar || showGantt;
   const isSettingsSidebar = isAdmin && (pathname.startsWith('/settings') || settingsSidebarPeek);
   const { branding } = useBranding();
   const { t } = useLocale();
@@ -253,33 +268,59 @@ export default function AppShell({ children }) {
             </>
           ) : (
             <>
-              <div className="nav-section-label">{t('nav.overview')}</div>
-              <NavItem to="/" end icon="dashboard" label={t('nav.dashboard')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/search" icon="search" label={t('nav.search')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/reports" icon="reports" label={t('nav.reports')} onNavigate={closeNav} compact={sidebarCompact} />
+              {showOverview && <div className="nav-section-label">{t('nav.overview')}</div>}
+              {showDashboard && (
+                <NavItem to="/" end icon="dashboard" label={t('nav.dashboard')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {showSearch && (
+                <NavItem to="/search" icon="search" label={t('nav.search')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {showReports && (
+                <NavItem to="/reports" icon="reports" label={t('nav.reports')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
               {showFinance && (
                 <NavItem to="/finance" icon="finance" label={t('nav.finance')} onNavigate={closeNav} compact={sidebarCompact} />
               )}
 
-              <div className="nav-section-label">{t('nav.delivery')}</div>
-              <NavItem to="/projects" icon="projects" label={t('nav.projects')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/helpdesk" icon="helpdesk" label={t('nav.helpdesk')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/my-work" icon="mywork" label={t('nav.myWork')} onNavigate={closeNav} compact={sidebarCompact} />
-              {TIMESHEETS_ENABLED && (
+              {showDelivery && <div className="nav-section-label">{t('nav.delivery')}</div>}
+              {showProjects && (
+                <NavItem to="/projects" icon="projects" label={t('nav.projects')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {showHelpdesk && (
+                <NavItem to="/helpdesk" icon="helpdesk" label={t('nav.helpdesk')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {showMyWork && (
+                <NavItem to="/my-work" icon="mywork" label={t('nav.myWork')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {TIMESHEETS_ENABLED && showMyWork && (
                 <NavItem to="/timesheets" icon="finance" label={t('nav.timesheets')} onNavigate={closeNav} compact={sidebarCompact} />
               )}
-              <NavItem to="/clients" icon="clients" label={t('nav.clients')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/calendar" icon="calendar" label={t('nav.calendar')} onNavigate={closeNav} compact={sidebarCompact} />
-              <NavItem to="/gantt" icon="gantt" label={t('nav.gantt')} onNavigate={closeNav} compact={sidebarCompact} />
+              {showClients && (
+                <NavItem to="/clients" icon="clients" label={t('nav.clients')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {showCalendar && (
+                <NavItem to="/calendar" icon="calendar" label={t('nav.calendar')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
+              {showGantt && (
+                <NavItem to="/gantt" icon="gantt" label={t('nav.gantt')} onNavigate={closeNav} compact={sidebarCompact} />
+              )}
 
-              <div className="nav-section-label">{t('nav.people')}</div>
-              <NavItem to="/team" icon="team" label={t('nav.team')} onNavigate={closeNav} compact={sidebarCompact} />
+              {showTeam && (
+                <>
+                  <div className="nav-section-label">{t('nav.people')}</div>
+                  <NavItem to="/team" icon="team" label={t('nav.team')} onNavigate={closeNav} compact={sidebarCompact} />
+                </>
+              )}
 
               {isAdmin && (
                 <>
                   <div className="nav-section-label">{t('nav.admin')}</div>
-                  <NavItem to="/users" icon="users" label={t('nav.users')} onNavigate={closeNav} compact={sidebarCompact} />
-                  <NavItem to="/history" icon="history" label={t('nav.history')} onNavigate={closeNav} compact={sidebarCompact} />
+                  {showUsers && (
+                    <NavItem to="/users" icon="users" label={t('nav.users')} onNavigate={closeNav} compact={sidebarCompact} />
+                  )}
+                  {showHistory && (
+                    <NavItem to="/history" icon="history" label={t('nav.history')} onNavigate={closeNav} compact={sidebarCompact} />
+                  )}
                   <button
                     type="button"
                     className={`nav-link${settingsSidebarPeek ? ' active' : ''}`}

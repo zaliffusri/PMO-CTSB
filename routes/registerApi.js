@@ -25,6 +25,7 @@ import { pmoExtrasRouter } from './pmoExtras.js';
 import { dashboardRouter } from './dashboard.js';
 import { helpdeskPublicRouter } from './helpdeskPublic.js';
 import { requireAuth } from '../middleware/requireAuth.js';
+import { enforceApiRbac } from '../middleware/rbacApi.js';
 import { publicAppShellPayload } from '../lib/publicAppShell.js';
 
 export { publicBrandingPayload };
@@ -45,6 +46,7 @@ export function registerApiRoutes(app, { jsonLimitAttachments = '4mb' } = {}) {
   app.use('/api/helpdesk-public', helpdeskPublicRouter);
 
   app.use('/api', requireAuth);
+  app.use('/api', enforceApiRbac);
 
   app.use('/api/projects', projectsRouter);
   app.use('/api/clients', clientsRouter);

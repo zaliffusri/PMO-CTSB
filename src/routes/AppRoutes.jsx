@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
-import { canViewFinance, isHrCalendarOnly } from '../../lib/permissions.js';
+import { canAccessModule, homePathForUser } from '../../lib/rbac.js';
+import { isHrCalendarOnly } from '../../lib/permissions.js';
 import { TIMESHEETS_ENABLED } from '../../lib/hoursUtils.js';
 import Dashboard from '../pages/Dashboard';
 import Projects from '../pages/Projects';
@@ -27,10 +28,17 @@ import SettingsSso from '../pages/settings/SettingsSso';
 import Search from '../pages/Search';
 import Timesheets from '../pages/Timesheets';
 
+function Guard({ user, module, children }) {
+  if (!canAccessModule(user, module)) {
+    return <Navigate to={homePathForUser(user)} replace />;
+  }
+  return children;
+}
+
 export default function AppRoutes() {
   const { user } = useAuth();
-  const isAdmin = user?.role === 'admin';
   const hrOnly = isHrCalendarOnly(user);
+  const home = homePathForUser(user);
 
   if (hrOnly) {
     return (
@@ -44,14 +52,14 @@ export default function AppRoutes() {
 
   return (
     <Routes>
-      <Route path="/" element={<Dashboard />} />
-      <Route path="/projects" element={<Projects />} />
-      <Route path="/projects/:id" element={<ProjectDetail />} />
-      <Route path="/clients" element={<Clients />} />
-      <Route path="/team" element={<Team />} />
-      <Route path="/users" element={isAdmin ? <Users /> : <Dashboard />} />
-      <Route path="/history" element={isAdmin ? <History /> : <Dashboard />} />
-      <Route path="/settings" element={isAdmin ? <SettingsLayout /> : <Dashboard />}>
+      <Route path="/" element={<Guard user={user} module="dashboard"><Dashboard /></Guard>} />
+      <Route path="/projects" element={<Guard user={user} module="projects"><Projects /></Guard>} />
+      <Route path="/projects/:id" element={<Guard user={user} module="projects"><ProjectDetail /></Guard>} />
+      <Route path="/clients" element={<Guard user={user} module="clients"><Clients /></Guard>} />
+      <Route path="/team" element={<Guard user={user} module="team"><Team /></Guard>} />
+      <Route path="/users" element={<Guard user={user} module="users"><Users /></Guard>} />
+      <Route path="/history" element={<Guard user={user} module="history"><History /></Guard>} />
+      <Route path="/settings" element={<Guard user={user} module="settings"><SettingsLayout /></Guard>}>
         <Route index element={<Navigate to="/settings/locations" replace />} />
         <Route path="general" element={<Navigate to="/settings/locations" replace />} />
         <Route path="locations" element={<SettingsLocations />} />
@@ -64,16 +72,20 @@ export default function AppRoutes() {
         <Route path="microsoft" element={<SettingsSso />} />
         <Route path="teams-calendar" element={<Navigate to="/settings/microsoft" replace />} />
       </Route>
-      <Route path="/calendar" element={<Calendar />} />
-      <Route path="/reports" element={<Reports />} />
-      <Route path="/gantt" element={<Gantt />} />
-      <Route path="/helpdesk" element={<Issues />} />
-      <Route path="/search" element={<Search />} />
+      <Route path="/calendar" element={<Guard user={user} module="calendar"><Calendar /></Guard>} />
+      <Route path="/reports" element={<Guard user={user} module="reports"><Reports /></Guard>} />
+      <Route path="/gantt" element={<Guard user={user} module="gantt"><Gantt /></Guard>} />
+      <Route path="/helpdesk" element={<Guard user={user} module="helpdesk"><Issues /></Guard>} />
+      <Route path="/search" element={<Guard user={user} module="search"><Search /></Guard>} />
       <Route path="/knowledge" element={<Navigate to="/helpdesk" replace />} />
-      <Route path="/timesheets" element={TIMESHEETS_ENABLED ? <Timesheets /> : <Navigate to="/my-work" replace />} />
-      <Route path="/my-work" element={<MyWork />} />
-      <Route path="/finance" element={canViewFinance(user) ? <Finance /> : <Dashboard />} />
+      <Route
+        path="/timesheets"
+        element={TIMESHEETS_ENABLED ? <Timesheets /> : <Navigate to={home} replace />}
+      />
+      <Route path="/my-work" element={<Guard user={user} module="myWork"><MyWork /></Guard>} />
+      <Route path="/finance" element={<Guard user={user} module="finance"><Finance /></Guard>} />
       <Route path="/account" element={<Account />} />
+      <Route path="*" element={<Navigate to={home} replace />} />
     </Routes>
   );
 }

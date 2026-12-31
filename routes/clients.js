@@ -7,8 +7,14 @@ import {
   isLegacyContactBlob,
 } from '../lib/clientContactLegacy.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
+import { requirePmoOrAdmin } from '../middleware/requireRole.js';
 
 export const clientsRouter = Router();
+
+clientsRouter.use((req, res, next) => {
+  if (req.method === 'GET') return next();
+  return requirePmoOrAdmin(req, res, next);
+});
 
 function isMissingRelationError(err) {
   const msg = String(err?.message || err || '');

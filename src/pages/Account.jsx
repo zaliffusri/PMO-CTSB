@@ -18,10 +18,10 @@ const ROLE_LABELS = {
 
 const ROLE_DESCRIPTIONS = {
   admin: 'Full system access — manage users, projects, settings, and audit history.',
-  pmo: 'Manage projects, clients, assignments, and team scheduling.',
-  finance: 'View projects and activities for financial reporting.',
+  pmo: 'Manage projects, clients, helpdesk, assignments, and team scheduling.',
+  finance: 'View dashboard, projects, reports, finance, and calendar.',
   hr: 'View team calendar and manage your profile.',
-  user: 'Log activities and view your assignments and schedule.',
+  user: 'View assigned projects, own work, helpdesk tickets, and calendar.',
 };
 
 const ROLE_COLORS = {

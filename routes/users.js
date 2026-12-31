@@ -21,7 +21,7 @@ function safeUser(u) {
   };
 }
 
-usersRouter.get('/', async (req, res) => {
+usersRouter.get('/', requireAdmin, async (req, res) => {
   const users = await store.listUsers();
   const rows = users
     .map(safeUser)

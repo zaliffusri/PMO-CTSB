@@ -13,6 +13,7 @@ import {
 import { formatHours } from '../../lib/hoursUtils.js';
 import { useAuth } from '../AuthContext';
 import { canCreateProject, canDeleteProject, canViewFinance } from '../../lib/permissions.js';
+import { canAccessModule } from '../../lib/rbac.js';
 import ProjectBacklogPanel from '../components/ProjectBacklogPanel';
 import ProjectDeliveryPanel from '../components/ProjectDeliveryPanel';
 import ProjectOverviewCharts from '../components/ProjectOverviewCharts';
@@ -89,6 +90,7 @@ function ProjectDetail() {
   const canManage = canCreateProject(user);
   const canRemoveProject = canDeleteProject(user);
   const canFinance = canViewFinance(user);
+  const canHelpdesk = canAccessModule(user, 'helpdesk');
   const [project, setProject] = useState(null);
   const [people, setPeople] = useState([]);
   const [allPeople, setAllPeople] = useState([]);
@@ -216,7 +218,9 @@ function ProjectDetail() {
           setPeople(peopleRows.filter((pe) => !p.members?.some((m) => Number(m.person_id) === Number(pe.id))));
           setRaidItems(asList(raidList));
 
-          const issueList = await api.issues.list({ project_id: id }).catch(() => []);
+          const issueList = canHelpdesk
+            ? await api.issues.list({ project_id: id }).catch(() => [])
+            : [];
           setIssues(asList(issueList));
           setIssuesLoading(false);
         };
@@ -241,7 +245,7 @@ function ProjectDetail() {
       if (saved?.synced_backlog || saved?.deleted) {
         const [backlogList, issueList] = await Promise.all([
           api.backlogs.list({ project_id: id }).catch(() => null),
-          api.issues.list({ project_id: id }).catch(() => null),
+          canHelpdesk ? api.issues.list({ project_id: id }).catch(() => null) : Promise.resolve(null),
         ]);
         if (backlogList) setBacklogItems(asList(backlogList));
         if (issueList) setIssues(asList(issueList));
@@ -250,17 +254,17 @@ function ProjectDetail() {
       console.warn('reload tasks:', e?.message || e);
     }
     bumpActivity();
-  }, [id, bumpActivity]);
+  }, [id, bumpActivity, canHelpdesk]);
 
   const reloadLinkedWork = useCallback(async () => {
     const [taskList, issueList] = await Promise.all([
       api.projectTasks.list({ project_id: id }).catch(() => null),
-      api.issues.list({ project_id: id }).catch(() => null),
+      canHelpdesk ? api.issues.list({ project_id: id }).catch(() => null) : Promise.resolve(null),
     ]);
     if (taskList) setTasks(asList(taskList));
     if (issueList) setIssues(asList(issueList));
     bumpActivity();
-  }, [id, bumpActivity]);
+  }, [id, bumpActivity, canHelpdesk]);
 
   const handlePackagesChange = useCallback((next) => {
     const rows = asList(next);
@@ -306,8 +310,9 @@ function ProjectDetail() {
   }, [searchParams, setSearchParams]);
 
   useEffect(() => {
-    setActiveTab(tabFrom(searchParams.get('tab')));
-  }, [searchParams]);
+    const nextTab = tabFrom(searchParams.get('tab'));
+    setActiveTab(!canHelpdesk && nextTab === 'helpdesk' ? 'overview' : nextTab);
+  }, [searchParams, canHelpdesk]);
 
   const addAssignment = async (e) => {
     e.preventDefault();
@@ -610,8 +615,10 @@ function ProjectDetail() {
       delivery: phases.filter((p) => p.status !== 'completed').length,
       raid: raidItems.filter((r) => r.status !== 'closed').length,
     };
-    return WORKSPACE_TABS.map((tab) => ({ id: tab.id, label: tr(tab.key), badge: counts[tab.id] || null }));
-  }, [leafTasks, project, backlogItems, phases, workPackages, packageFilter, healthSignals, raidItems, tr]);
+    return WORKSPACE_TABS
+      .filter((tab) => tab.id !== 'helpdesk' || canHelpdesk)
+      .map((tab) => ({ id: tab.id, label: tr(tab.key), badge: counts[tab.id] || null }));
+  }, [leafTasks, project, backlogItems, phases, workPackages, packageFilter, healthSignals, raidItems, tr, canHelpdesk]);
 
   const deleteProject = async () => {
     if (!canRemoveProject || !project?.id) return;
@@ -851,7 +858,9 @@ function ProjectDetail() {
             </div>
             <div className="project-overview-actions">
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => changeTab('timeline')}>Full timeline</button>
-              <Link to="/gantt" className="btn btn-secondary btn-sm">Portfolio Gantt</Link>
+              {canAccessModule(user, 'gantt') && (
+                <Link to="/gantt" className="btn btn-secondary btn-sm">Portfolio Gantt</Link>
+              )}
             </div>
           </div>
 
@@ -1420,7 +1429,7 @@ function ProjectDetail() {
         />
       )}
 
-      {activeTab === 'helpdesk' && (
+      {canHelpdesk && activeTab === 'helpdesk' && (
         <div className="ui-card section-card project-panel-card">
           <ProjectHelpdeskPanel
             issues={issues}

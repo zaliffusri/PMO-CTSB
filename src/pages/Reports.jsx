@@ -8,10 +8,14 @@ import { engagementTypeLabel, deliveryScopeLabel } from '../../lib/projectConsta
 import { downloadCsv } from '../utils/downloadCsv';
 import { earnedValueFromTasks } from '../../lib/earnedValue.js';
 import { useLocale } from '../context/LocaleContext';
+import { useAuth } from '../AuthContext';
+import { canAccessModule } from '../../lib/rbac.js';
 import { HELPDESK_REPORT_HEADER, helpdeskReportRows, slaSummary } from '../../lib/slaReport.js';
 
 export default function Reports() {
   const { t } = useLocale();
+  const { user } = useAuth();
+  const showHelpdesk = canAccessModule(user, 'helpdesk');
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [workload, setWorkload] = useState([]);
@@ -32,7 +36,7 @@ export default function Reports() {
       api.projects.portfolio(),
       api.projectTasks.list(),
       api.availability.workload(from, loadTo.toISOString().slice(0, 10)),
-      api.issues.list(),
+      showHelpdesk ? api.issues.list() : Promise.resolve([]),
       api.projectPhases.list(),
     ])
       .then(([pr, tk, wl, iss, ph]) => {
@@ -44,7 +48,7 @@ export default function Reports() {
       })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [from]);
+  }, [from, showHelpdesk]);
 
   const enriched = useMemo(() => enrichProjectsWithHealth(projects, tasks), [projects, tasks]);
 
@@ -156,20 +160,22 @@ export default function Reports() {
           </div>
         </section>
 
-        <section className="ui-card pmo-report-card">
-          <div className="pmo-report-card__icon" aria-hidden>🎫</div>
-          <h2 className="pmo-report-card__title">{t('reports.helpdesk')}</h2>
-          <p className="pmo-data-list__meta">
-            SLA met {sla.met} · Breached {sla.breached} · Running {sla.within}
-            {sla.compliance != null ? ` · Compliance ${sla.compliance}%` : ''}
-          </p>
-          <div className="pmo-report-card__actions">
-            <button type="button" className="btn btn-primary" onClick={exportHelpdesk}>
-              {t('action.downloadCsv')}
-            </button>
-            <Link to="/helpdesk" className="btn btn-secondary">{t('reports.openHelpdesk')}</Link>
-          </div>
-        </section>
+        {showHelpdesk && (
+          <section className="ui-card pmo-report-card">
+            <div className="pmo-report-card__icon" aria-hidden>🎫</div>
+            <h2 className="pmo-report-card__title">{t('reports.helpdesk')}</h2>
+            <p className="pmo-data-list__meta">
+              SLA met {sla.met} · Breached {sla.breached} · Running {sla.within}
+              {sla.compliance != null ? ` · Compliance ${sla.compliance}%` : ''}
+            </p>
+            <div className="pmo-report-card__actions">
+              <button type="button" className="btn btn-primary" onClick={exportHelpdesk}>
+                {t('action.downloadCsv')}
+              </button>
+              <Link to="/helpdesk" className="btn btn-secondary">{t('reports.openHelpdesk')}</Link>
+            </div>
+          </section>
+        )}
 
         <section className="ui-card pmo-report-card">
           <div className="pmo-report-card__icon" aria-hidden>🚦</div>

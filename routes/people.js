@@ -12,6 +12,11 @@ import { activityGroupKey, syncActivityTeamsCalendarSafe } from '../lib/teamsCal
 
 export const peopleRouter = Router();
 
+peopleRouter.use((req, res, next) => {
+  if (req.method === 'GET') return next();
+  return requirePmoOrAdmin(req, res, next);
+});
+
 peopleRouter.get('/', async (req, res) => {
   const linkedOnly = req.query.linked_only === '1' || req.query.linked_only === 'true';
 

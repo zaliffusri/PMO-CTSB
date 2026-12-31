@@ -12,6 +12,7 @@ import PageLoadingState from '../components/PageLoadingState';
 import PageLoadError from '../components/PageLoadError';
 import { IMAGE_PRESETS } from '../lib/imageResize';
 import { useLocale } from '../context/LocaleContext';
+import { canManageClients } from '../../lib/rbac.js';
 
 function companyMatchesSearch(company, q) {
   if (!q) return true;
@@ -219,7 +220,7 @@ export default function Clients() {
   }, [companies, searchQuery]);
 
   const searchActive = Boolean(searchQuery.trim());
-  const canEditLogo = user?.role === 'admin' || user?.role === 'pmo';
+  const canEditLogo = canManageClients(user);
 
   const saveCompanyLogo = async (companyId, logo_url) => {
     await run(async () => {
@@ -454,7 +455,7 @@ export default function Clients() {
     <div className="page-module clients-page">
       <PageHeader
         title={t('page.clients')}
-        actions={
+        actions={canEditLogo ? (
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button
               type="button"
@@ -471,7 +472,7 @@ export default function Clients() {
               {showForm ? t('action.cancel') : t('clients.addPic')}
             </button>
           </div>
-        }
+        ) : null}
       />
 
       {addingCompany && (

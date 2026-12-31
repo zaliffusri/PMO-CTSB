@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { store } from '../db/store.js';
 import { isChangeRequestBacklogType, normalizeBacklogType, OPEN_BACKLOG_STATUSES } from '../lib/backlogConstants.js';
 import { PORTFOLIO_ISSUE_COLUMNS, withPortfolioSignals } from '../lib/projectPortfolio.js';
+import { canAccessModule } from '../lib/rbac.js';
 
 export const dashboardRouter = Router();
 
@@ -73,7 +74,9 @@ dashboardRouter.get('/home', async (req, res) => {
   ]);
 
   const projectRows = (Array.isArray(projects) ? projects : []).filter((p) => p.status !== 'archived');
-  const issueRows = Array.isArray(issues) ? issues : [];
+  const showHelpdesk = canAccessModule(req.user, 'helpdesk');
+  const issueRows = showHelpdesk && Array.isArray(issues) ? issues : [];
+  const backlogRows = showHelpdesk && Array.isArray(backlogs) ? backlogs : [];
   const withSignals = await safeLoad(
     'signals',
     () => withPortfolioSignals(store, projectRows, { issues: issueRows, includeManager: false }),
@@ -84,10 +87,7 @@ dashboardRouter.get('/home', async (req, res) => {
     projects: withSignals,
     tasks: Array.isArray(tasks) ? tasks : [],
     issues: issueRows.map(({ id, status }) => ({ id, status })),
-    backlogs: Array.isArray(backlogs) ? backlogs : [],
-    helpdeskStats: helpdeskStatsFrom(
-      Array.isArray(issues) ? issues : [],
-      Array.isArray(backlogs) ? backlogs : [],
-    ),
+    backlogs: backlogRows,
+    helpdeskStats: helpdeskStatsFrom(issueRows, backlogRows),
   });
 });

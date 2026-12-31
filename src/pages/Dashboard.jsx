@@ -13,6 +13,8 @@ import PageLoadingState from '../components/PageLoadingState';
 import PageLoadError from '../components/PageLoadError';
 import { isChangeRequestBacklogType, normalizeBacklogType, OPEN_BACKLOG_STATUSES } from '../../lib/backlogConstants.js';
 import { useLocale } from '../context/LocaleContext';
+import { useAuth } from '../AuthContext';
+import { canAccessModule } from '../../lib/rbac.js';
 import DashboardWeekFeed from '../components/DashboardWeekFeed';
 
 const OPEN_ISSUE_STATUSES = new Set(['open', 'in_progress', 'waiting_agency']);
@@ -40,6 +42,8 @@ async function loadDashboardHome() {
 
 export default function Dashboard() {
   const { t } = useLocale();
+  const { user } = useAuth();
+  const showHelpdesk = canAccessModule(user, 'helpdesk');
   const [projects, setProjects] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [workload, setWorkload] = useState([]);
@@ -154,24 +158,26 @@ export default function Dashboard() {
         </div>
       </section>
 
-      <section className="dashboard-stats dashboard-stats--secondary" aria-label={t('dash.helpdeskBacklog')}>
-        <Link to="/helpdesk" className={`dashboard-stat-card ${helpdeskStats.open ? 'has-issue' : ''}`}>
-          <span className="dashboard-stat-label">{t('dash.helpdeskOpen')}</span>
-          <span className="dashboard-stat-value">{helpdeskStats.open}</span>
-        </Link>
-        <Link to="/projects" className="dashboard-stat-card">
-          <span className="dashboard-stat-label">{t('dash.openCr')}</span>
-          <span className="dashboard-stat-value pmo-stat-warning">{helpdeskStats.openCr}</span>
-        </Link>
-        <Link to="/projects" className="dashboard-stat-card">
-          <span className="dashboard-stat-label">{t('dash.openBugs')}</span>
-          <span className="dashboard-stat-value pmo-stat-danger">{helpdeskStats.openBugs}</span>
-        </Link>
-        <Link to="/helpdesk" className="dashboard-stat-card">
-          <span className="dashboard-stat-label">{t('dash.recurring')}</span>
-          <span className="dashboard-stat-value">{helpdeskStats.recurring}</span>
-        </Link>
-      </section>
+      {showHelpdesk && (
+        <section className="dashboard-stats dashboard-stats--secondary" aria-label={t('dash.helpdeskBacklog')}>
+          <Link to="/helpdesk" className={`dashboard-stat-card ${helpdeskStats.open ? 'has-issue' : ''}`}>
+            <span className="dashboard-stat-label">{t('dash.helpdeskOpen')}</span>
+            <span className="dashboard-stat-value">{helpdeskStats.open}</span>
+          </Link>
+          <Link to="/projects" className="dashboard-stat-card">
+            <span className="dashboard-stat-label">{t('dash.openCr')}</span>
+            <span className="dashboard-stat-value pmo-stat-warning">{helpdeskStats.openCr}</span>
+          </Link>
+          <Link to="/projects" className="dashboard-stat-card">
+            <span className="dashboard-stat-label">{t('dash.openBugs')}</span>
+            <span className="dashboard-stat-value pmo-stat-danger">{helpdeskStats.openBugs}</span>
+          </Link>
+          <Link to="/helpdesk" className="dashboard-stat-card">
+            <span className="dashboard-stat-label">{t('dash.recurring')}</span>
+            <span className="dashboard-stat-value">{helpdeskStats.recurring}</span>
+          </Link>
+        </section>
+      )}
 
       <DashboardWeekFeed />
 
