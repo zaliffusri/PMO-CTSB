@@ -19,6 +19,7 @@ import { parseCsv, mapEticketRowToIssue, personLabelFromUser } from '../lib/etic
 import { mapHelpTopicToIncident, mapOsticketStatusToPmo } from '../lib/osticketMap.js';
 import {
   canAssignIssues,
+  canEditHelpdeskTicket,
   personIdForUser,
   isHelpdeskAssignee,
   isHelpdeskPerson,
@@ -505,9 +506,10 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
 
   if (isHrCalendarOnly(req.user)) return res.status(403).json({ error: 'You cannot log helpdesk tickets' });
   const isLeader = canAssignIssues(req.user);
+  const canEditTicket = canEditHelpdeskTicket(req.user);
   const people = await store.listPeople();
   const assigneeId = assignee_person_id != null && assignee_person_id !== '' ? +assignee_person_id : null;
-  if (assigneeId != null && !isLeader) {
+  if (assigneeId != null && !canEditTicket) {
     return res.status(403).json({ error: 'Only the helpdesk leader can assign tickets' });
   }
   if (assigneeId != null && !people.some((p) => Number(p.id) === assigneeId)) {
@@ -516,7 +518,7 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
   if (assigneeId != null && !isHelpdeskPerson(people.find((p) => Number(p.id) === assigneeId))) {
     return res.status(400).json({ error: 'Assignee cannot work helpdesk tickets' });
   }
-  if (!isLeader && project_id != null && project_id !== '' && !canViewAllProjects(req.user)) {
+  if (!canEditTicket && project_id != null && project_id !== '' && !canViewAllProjects(req.user)) {
     const visible = await getVisibleProjectIdSet(store, req.user);
     if (!visible?.has(Number(project_id))) {
       return res.status(403).json({ error: 'You cannot log a ticket for that project' });
@@ -538,16 +540,16 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
   const settings = await store.getSettings().catch(() => null);
   const modCode = normalizeModuleCode(module_code || epbt_module, settings?.epbt_modules);
   const assignee = assigneeId ? people.find((p) => Number(p.id) === assigneeId) : null;
-  const l1Label = assignee?.name ? `CTSB | ${assignee.name}` : (isLeader ? personLabelFromUser(req.user) : null);
+  const l1Label = assignee?.name ? `CTSB | ${assignee.name}` : (canEditTicket ? personLabelFromUser(req.user) : null);
 
-  const c360No = isLeader ? normalizeC360TicketNo(external_ticket_ref) : null;
-  const externalRef = c360No || (isLeader ? external_ticket_ref : null);
+  const c360No = canEditTicket ? normalizeC360TicketNo(external_ticket_ref) : null;
+  const externalRef = c360No || (canEditTicket ? external_ticket_ref : null);
   const helpdeskNo = issueTicketNo({ external_ticket_ref: externalRef });
   if (helpdeskNo && await store.isTicketNoTaken(helpdeskNo)) {
     return res.status(409).json({ error: `Ticket ${helpdeskNo} already exists` });
   }
 
-  const sent = isLeader ? parseSubmittedAt(req.body.submitted_at) : { value: null };
+  const sent = canEditTicket ? parseSubmittedAt(req.body.submitted_at) : { value: null };
   if (sent.error) return res.status(400).json({ error: sent.error });
   const loggedAt = new Date().toISOString();
 
@@ -670,7 +672,7 @@ issuesRouter.put('/:id', async (req, res) => {
     patch.status = req.body.status;
   }
   if (req.body.priority !== undefined || req.body.severity !== undefined) {
-    if (!canAssignIssues(req.user)) {
+    if (!canEditHelpdeskTicket(req.user)) {
       return res.status(403).json({ error: 'Only PMO can change the priority' });
     }
     const reason = req.body.classification_reason != null ? String(req.body.classification_reason).trim() : '';
@@ -729,7 +731,7 @@ issuesRouter.put('/:id', async (req, res) => {
     const nextRef = req.body.external_ticket_ref != null ? String(req.body.external_ticket_ref).trim() : '';
     const currentRef = String(existing.external_ticket_ref || '').trim();
     if (nextRef !== currentRef) {
-      if (!canAssignIssues(req.user)) {
+      if (!canEditHelpdeskTicket(req.user)) {
         return res.status(403).json({ error: 'Only the helpdesk leader can set the C360 ticket number' });
       }
       const c360No = normalizeC360TicketNo(nextRef);
@@ -766,7 +768,7 @@ issuesRouter.put('/:id', async (req, res) => {
     patch.category = categoryForIncidentType(it);
   }
   if (req.body.module_code !== undefined || req.body.epbt_module !== undefined) {
-    if (!canAssignIssues(req.user)) return res.status(403).json({ error: 'Only PMO can change module' });
+    if (!canEditHelpdeskTicket(req.user)) return res.status(403).json({ error: 'Only PMO can change module' });
     const settings = await store.getSettings().catch(() => null);
     const mc = normalizeModuleCode(req.body.module_code || req.body.epbt_module, settings?.epbt_modules);
     patch.module_code = mc;
@@ -811,7 +813,7 @@ issuesRouter.put('/:id', async (req, res) => {
     patch.resolution_attachment_ref = req.body.resolution_attachment_ref != null ? String(req.body.resolution_attachment_ref).trim() || null : null;
   }
   if (req.body.project_id !== undefined) {
-    if (!canAssignIssues(req.user)) {
+    if (!canEditHelpdeskTicket(req.user)) {
       return res.status(403).json({ error: 'Only PMO can change project link' });
     }
     patch.project_id = req.body.project_id != null && req.body.project_id !== '' ? +req.body.project_id : null;
@@ -821,13 +823,13 @@ issuesRouter.put('/:id', async (req, res) => {
     }
   }
   if (req.body.client_id !== undefined) {
-    if (!canAssignIssues(req.user)) {
+    if (!canEditHelpdeskTicket(req.user)) {
       return res.status(403).json({ error: 'Only PMO can change client link' });
     }
     patch.client_id = req.body.client_id != null && req.body.client_id !== '' ? +req.body.client_id : null;
   }
   if (req.body.assignee_person_id !== undefined) {
-    if (!canAssignIssues(req.user)) {
+    if (!canEditHelpdeskTicket(req.user)) {
       return res.status(403).json({ error: 'Use Escalate to pass the ticket to another level' });
     }
     patch.assignee_person_id = req.body.assignee_person_id != null && req.body.assignee_person_id !== ''
@@ -1123,7 +1125,7 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
   if (!projectId) {
     return res.status(400).json({ error: 'project_id is required — link this issue to a project first' });
   }
-  if (!canAssignIssues(req.user) && Number(projectId) !== Number(issue.project_id || 0)) {
+  if (!canEditHelpdeskTicket(req.user) && Number(projectId) !== Number(issue.project_id || 0)) {
     const visible = await getVisibleProjectIdSet(store, req.user);
     if (visible && !visible.has(Number(projectId))) {
       return res.status(403).json({ error: 'You cannot promote this ticket into that project' });

@@ -19,6 +19,7 @@ describe('helpdesk access', () => {
     expect(isIssueVisible(other, issue, { personId: 6, visibleProjects: new Set() })).toBe(false);
     expect(isIssueVisible(other, issue, { personId: 6, visibleProjects: new Set([4]) })).toBe(true);
     expect(isIssueVisible({ id: 8, role: 'hr' }, issue)).toBe(false);
+    expect(isIssueVisible({ id: 4, role: 'analyst' }, issue, { personId: 9, visibleProjects: new Set() })).toBe(true);
   });
 
   it('limits what an assignee can change', () => {
@@ -28,6 +29,8 @@ describe('helpdesk access', () => {
     expect(issueUpdateDenial(staff, issue, { status: 'waiting_agency' }, people)).toBeNull();
     expect(issueUpdateDenial(staff, issue, { title: 'x' }, people)).toMatch(/leader/);
     expect(issueUpdateDenial(staff, { ...issue, status: 'resolved' }, { status: 'open' }, people)).toMatch(/leader/);
+    expect(issueUpdateDenial({ id: 4, role: 'analyst' }, issue, { title: 'x', assignee_person_id: 6 }, people)).toBeNull();
+    expect(issueUpdateDenial({ id: 7, role: 'delivery_team' }, issue, { title: 'x' }, people)).toMatch(/assignee/);
     expect(issueStatusOptions(issue, false)).not.toContain('closed');
     expect(issueStatusOptions(issue, true)).toContain('closed');
   });

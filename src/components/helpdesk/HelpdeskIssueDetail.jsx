@@ -36,6 +36,7 @@ export default function HelpdeskIssueDetail({
   clients,
   people = [],
   mayAssign,
+  canEditFields = false,
   canUpdateStatus,
   onOpenBacklog,
   saving,
@@ -67,7 +68,7 @@ export default function HelpdeskIssueDetail({
     : issueStatusOptions(issue, mayAssign);
   const statusOptions = ISSUE_STATUSES.filter((s) => allowedStatuses.includes(s.id));
   const showStatus = canUpdateStatus && statusOptions.length > 1;
-  const canEdit = Boolean(mayAssign || showStatus || issue.can_reclassify);
+  const canEdit = Boolean(canEditFields || showStatus || issue.can_reclassify);
 
   useEffect(() => {
     setStatus(issue.status || 'open');
@@ -112,17 +113,17 @@ export default function HelpdeskIssueDetail({
     if (includeStatus && showStatus && status !== issue.status) {
       patch.status = status;
     }
-    if (mayAssign && !linked && Number(nextAssignee || 0) !== Number(issue.assignee_person_id || 0)) {
+    if (canEditFields && !linked && Number(nextAssignee || 0) !== Number(issue.assignee_person_id || 0)) {
       patch.assignee_person_id = nextAssignee;
     }
-    if (mayAssign && !linked && Number(nextProject || 0) !== Number(issue.project_id || 0)) {
+    if (canEditFields && !linked && Number(nextProject || 0) !== Number(issue.project_id || 0)) {
       patch.project_id = nextProject;
     }
-    if (mayAssign && Number(nextClient || 0) !== Number(issue.client_id || 0)) {
+    if (canEditFields && Number(nextClient || 0) !== Number(issue.client_id || 0)) {
       patch.client_id = nextClient;
     }
 
-    if (mayAssign && c360No.trim() !== (issue.c360_ticket_no || '')) {
+    if (canEditFields && c360No.trim() !== (issue.c360_ticket_no || '')) {
       const nextC360 = normalizeC360TicketNo(c360No);
       if (!nextC360) {
         alert(issue.c360_ticket_no && !c360No.trim()
@@ -133,7 +134,7 @@ export default function HelpdeskIssueDetail({
       if (nextC360 !== issue.c360_ticket_no) patch.external_ticket_ref = nextC360;
     }
 
-    if (mayAssign && issue.status !== 'closed' && submittedAt !== toDatetimeLocalValue(issue.submitted_at)) {
+    if (canEditFields && issue.status !== 'closed' && submittedAt !== toDatetimeLocalValue(issue.submitted_at)) {
       if (!submittedAt) {
         alert('Enter when the client sent the ticket.');
         return null;
@@ -141,7 +142,7 @@ export default function HelpdeskIssueDetail({
       patch.submitted_at = toApiDateTimeValue(submittedAt);
     }
 
-    if (mayAssign && priority !== (issue.priority || 'medium')) {
+    if (canEditFields && priority !== (issue.priority || 'medium')) {
       if (!classificationReason.trim()) {
         alert('Enter a reason before changing the priority.');
         return null;
@@ -428,7 +429,7 @@ export default function HelpdeskIssueDetail({
                   />
                 </div>
               )}
-              {mayAssign && !linked && (
+              {canEditFields && !linked && (
                 <div className="form-field">
                   <label className="form-field__label">Assignee</label>
                   <select className="form-field__input" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
@@ -437,7 +438,7 @@ export default function HelpdeskIssueDetail({
                   </select>
                 </div>
               )}
-              {mayAssign && (
+              {canEditFields && (
                 <>
                   <div className="form-field">
                     <label className="form-field__label" htmlFor="detail-c360">C360 ticket no.</label>

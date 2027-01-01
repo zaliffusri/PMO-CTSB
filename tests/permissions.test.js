@@ -3,6 +3,7 @@ import {
   canCreateProject,
   canViewFinance,
   canAssignIssues,
+  canEditHelpdeskTicket,
   canChooseWorkDestination,
   canHandleHelpdeskTicket,
   helpdeskAssigneeOptions,
@@ -27,6 +28,14 @@ describe('permissions', () => {
   it('allows pmo to assign issues', () => {
     expect(canAssignIssues({ role: 'pmo' })).toBe(true);
     expect(canAssignIssues({ role: 'user' })).toBe(false);
+    expect(canAssignIssues({ role: 'analyst' })).toBe(false);
+  });
+
+  it('lets analyst edit helpdesk tickets without making them the leader', () => {
+    expect(canEditHelpdeskTicket({ role: 'analyst' })).toBe(true);
+    expect(canEditHelpdeskTicket({ role: 'pmo' })).toBe(true);
+    expect(canEditHelpdeskTicket({ role: 'user' })).toBe(false);
+    expect(canEditHelpdeskTicket({ role: 'delivery_team' })).toBe(false);
   });
 
   it('lets user escalate tickets and send them to the project team', () => {

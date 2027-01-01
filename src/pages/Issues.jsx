@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 import { api } from '../api';
-import { canAssignIssues, canChooseWorkDestination, canCreateProject, canUserEscalateIssue, canUserResolveIssue, personIdForUser } from '../../lib/permissions.js';
+import { canAssignIssues, canChooseWorkDestination, canCreateProject, canEditHelpdeskTicket, canUserEscalateIssue, canUserResolveIssue, personIdForUser } from '../../lib/permissions.js';
 import BacklogDetailModal from '../components/BacklogDetailModal';
 import PageHeader from '../components/PageHeader';
 import PageLoadError from '../components/PageLoadError';
@@ -29,6 +29,7 @@ export default function Issues() {
   const { t } = useLocale();
   const [searchParams, setSearchParams] = useSearchParams();
   const mayAssign = canAssignIssues(user);
+  const canEditFields = canEditHelpdeskTicket(user);
 
   const [filter, setFilter] = useState('active');
   const [levelFilter, setLevelFilter] = useState('all');
@@ -274,7 +275,8 @@ export default function Issues() {
           clients={clients}
           people={people}
           mayAssign={mayAssign}
-          canUpdateStatus={mayAssign || isAssignee(selectedIssue)}
+          canEditFields={canEditFields}
+          canUpdateStatus={canEditFields || isAssignee(selectedIssue)}
           onOpenBacklog={openBacklog}
           saving={m.saving}
           onClose={closeIssue}
@@ -362,7 +364,7 @@ export default function Issues() {
           projects={projects}
           clients={clients}
           people={people}
-          mayAssign={mayAssign}
+          mayAssign={canEditFields}
           saving={m.saving}
           onCancel={() => {
             m.setShowForm(false);
