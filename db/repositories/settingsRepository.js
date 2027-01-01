@@ -15,6 +15,11 @@ import {
 import { TEAMS_EMBED_KEY, resolveTeamsNotify } from '../../lib/teamsWorkflow.js';
 import { AUDIT_LOG_MAX, nextId } from '../runtime/helpers.js';
 import { isDbMode, dbSelect, dbInsert, dbUpsert } from '../runtime/query.js';
+import {
+  OPTIONAL_SETTINGS_COLUMNS,
+  isSettingsSchemaError,
+  missingSettingsAppColumn,
+} from '../../lib/settingsAppColumns.js';
 
 /** Legacy Graph embed key — ignore as a location; stop reading/writing Graph secrets. */
 const LEGACY_MS_GRAPH_EMBED_KEY = '__pmo_ms_graph__';
@@ -141,41 +146,25 @@ function buildSettingsAppRow(settings) {
 }
 
 async function upsertSettingsAppRow(settings) {
-  const optionalColumns = ['helpdesk_sla', 'org_display_name', 'org_tagline', 'org_logo_url', 'org_banner_url', 'epbt_modules'];
   let row = buildSettingsAppRow(settings);
-  let ensured = false;
-  try {
-    await dbUpsert('settings_app', row, { onConflict: 'id', returning: false });
-    return;
-  } catch (error) {
-    const msg = String(error?.message || '');
-    const isSchemaError = /schema cache|PGRST204|Could not find|does not exist|column/i.test(msg);
-    if (!isSchemaError) throw error;
-    if (!ensured && /epbt_modules/i.test(msg)) {
-      ensured = true;
-      const ok = await ensureEpbtModulesColumn();
-      if (ok) {
-        try {
-          await dbUpsert('settings_app', row, { onConflict: 'id', returning: false });
-          return;
-        } catch {
-          /* fall through to column drop retries */
-        }
-      }
-    }
-  }
-  for (const column of optionalColumns) {
-    const next = { ...row };
-    delete next[column];
-    row = next;
+  let ensuredEpbt = false;
+  for (let attempt = 0; attempt < OPTIONAL_SETTINGS_COLUMNS.size + 2; attempt += 1) {
     try {
       await dbUpsert('settings_app', row, { onConflict: 'id', returning: false });
       return;
     } catch (error) {
-      const isSchemaError = /schema cache|PGRST204|Could not find|does not exist|column/i.test(
-        String(error?.message || ''),
-      );
-      if (!isSchemaError) throw error;
+      if (!isSettingsSchemaError(error)) throw error;
+      const msg = String(error?.message || '');
+      if (!ensuredEpbt && /epbt_modules/i.test(msg)) {
+        ensuredEpbt = true;
+        const ok = await ensureEpbtModulesColumn();
+        if (ok) continue;
+      }
+      const missing = missingSettingsAppColumn(error, row);
+      if (!missing || !OPTIONAL_SETTINGS_COLUMNS.has(missing)) throw error;
+      const next = { ...row };
+      delete next[missing];
+      row = next;
     }
   }
   await dbUpsert('settings_app', row, { onConflict: 'id', returning: false });
