@@ -23,6 +23,7 @@ import {
   isHelpdeskAssignee,
   isHrCalendarOnly,
   canUserPromoteIssueToBacklog,
+  canUserEscalateIssue,
   canChooseWorkDestination,
 } from '../lib/permissions.js';
 import { parseSubmittedAt, stampIssueSla } from '../lib/issueSla.js';
@@ -103,9 +104,7 @@ async function canEscalateIssue(user, issue) {
   const stage = helpdeskStageForIssue(issue, backlog);
   if (stage.code !== 'L1') return false;
   if (!OPEN_ISSUE_STATUSES.has(issue.status)) return false;
-  if (canAssignIssues(user)) return true;
-  const people = await store.listPeople();
-  return isHelpdeskAssignee(user, issue, people);
+  return canUserEscalateIssue(user);
 }
 
 async function canResolveIssue(user, issue) {
@@ -703,7 +702,7 @@ issuesRouter.put('/:id', async (req, res) => {
       return res.status(400).json({ error: `This ticket is already in backlog ${linkedBacklog.ref_no}` });
     }
     if (!canUserPromoteIssueToBacklog(req.user, existing, people)) {
-      return res.status(403).json({ error: 'Only the helpdesk leader or 2nd level assignee can change the ticket type' });
+      return res.status(403).json({ error: 'You cannot change the ticket type' });
     }
   }
   if (req.body.category !== undefined) {
@@ -1087,7 +1086,7 @@ issuesRouter.post('/:id/promote-backlog', validateBody(promoteBacklogSchema), as
 
   const people = await store.listPeople();
   if (!canUserPromoteIssueToBacklog(req.user, issue, people)) {
-    return res.status(403).json({ error: 'Only the helpdesk leader or 2nd level assignee can promote this ticket' });
+    return res.status(403).json({ error: 'You cannot send this ticket to the project team' });
   }
 
   if (!isIssueEligibleForBacklogPromote(issue)) {

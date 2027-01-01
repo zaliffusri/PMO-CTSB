@@ -24,6 +24,7 @@ describe('helpdesk access', () => {
   it('limits what an assignee can change', () => {
     expect(issueUpdateDenial(leader, issue, { title: 'x' }, people)).toBeNull();
     expect(issueUpdateDenial(other, issue, { status: 'open' }, people)).toMatch(/assignee/);
+    expect(issueUpdateDenial(other, issue, { category: 'change_request' }, people)).toBeNull();
     expect(issueUpdateDenial(staff, issue, { status: 'waiting_agency' }, people)).toBeNull();
     expect(issueUpdateDenial(staff, issue, { title: 'x' }, people)).toMatch(/leader/);
     expect(issueUpdateDenial(staff, { ...issue, status: 'resolved' }, { status: 'open' }, people)).toMatch(/leader/);

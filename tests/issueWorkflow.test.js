@@ -92,15 +92,15 @@ describe('canUserPromoteIssueToBacklog', () => {
     expect(canUserPromoteIssueToBacklog({ id: 1, role: 'pmo' }, issue, people)).toBe(true);
   });
 
-  it('allows the L2 assignee only', () => {
+  it('allows a user at L1 or L2, even when they are not the assignee', () => {
     const dev = { id: 2, role: 'user', email: 'dev@company.com' };
-    expect(canUserPromoteIssueToBacklog(dev, issue, people)).toBe(false);
+    expect(canUserPromoteIssueToBacklog(dev, issue, people)).toBe(true);
     expect(canUserPromoteIssueToBacklog(dev, { ...issue, support_level: 'L2' }, people)).toBe(true);
-    expect(canUserPromoteIssueToBacklog(dev, { ...issue, support_level: 'L2', assignee_person_id: 5 }, people)).toBe(false);
+    expect(canUserPromoteIssueToBacklog({ id: 99, role: 'user' }, issue, people)).toBe(true);
   });
 
-  it('denies the reporter and outsiders', () => {
-    expect(canUserPromoteIssueToBacklog({ id: 99, role: 'user' }, issue, people)).toBe(false);
-    expect(canUserPromoteIssueToBacklog({ id: 50, role: 'user', email: 'outsider@x.com' }, issue, people)).toBe(false);
+  it('denies HR and finance', () => {
+    expect(canUserPromoteIssueToBacklog({ id: 8, role: 'hr' }, issue, people)).toBe(false);
+    expect(canUserPromoteIssueToBacklog({ id: 9, role: 'finance' }, issue, people)).toBe(false);
   });
 });

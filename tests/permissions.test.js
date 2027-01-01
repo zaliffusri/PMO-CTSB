@@ -4,6 +4,8 @@ import {
   canViewFinance,
   canAssignIssues,
   canChooseWorkDestination,
+  canHandleHelpdeskTicket,
+  canUserEscalateIssue,
   canUserPromoteBacklogToTask,
   canUserReturnBacklogFromTask,
 } from '../lib/permissions.js';
@@ -23,6 +25,13 @@ describe('permissions', () => {
   it('allows pmo to assign issues', () => {
     expect(canAssignIssues({ role: 'pmo' })).toBe(true);
     expect(canAssignIssues({ role: 'user' })).toBe(false);
+  });
+
+  it('lets user escalate tickets and send them to the project team', () => {
+    expect(canHandleHelpdeskTicket({ role: 'user' })).toBe(true);
+    expect(canUserEscalateIssue({ role: 'user' })).toBe(true);
+    expect(canUserEscalateIssue({ role: 'hr' })).toBe(false);
+    expect(canUserEscalateIssue({ role: 'finance' })).toBe(false);
   });
 
   it('lets only admin choose backlog or task', () => {

@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 import { api } from '../api';
-import { canAssignIssues, canChooseWorkDestination, canCreateProject, personIdForUser } from '../../lib/permissions.js';
+import { canAssignIssues, canChooseWorkDestination, canCreateProject, canUserEscalateIssue, personIdForUser } from '../../lib/permissions.js';
 import BacklogDetailModal from '../components/BacklogDetailModal';
 import PageHeader from '../components/PageHeader';
 import PageLoadError from '../components/PageLoadError';
@@ -85,8 +85,8 @@ export default function Issues() {
   const canEscalate = useCallback((issue) => {
     if ((issue.helpdesk_stage || issue.support_level || 'L1') !== 'L1') return false;
     if (!OPEN_ISSUE_STATUSES.has(issue.status)) return false;
-    return mayAssign || isAssignee(issue);
-  }, [mayAssign, isAssignee]);
+    return canUserEscalateIssue(user);
+  }, [user]);
 
   const canResolve = useCallback((issue) => {
     if (!OPEN_ISSUE_STATUSES.has(issue.status)) return false;

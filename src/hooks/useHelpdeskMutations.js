@@ -220,7 +220,7 @@ export function useHelpdeskMutations({
 
   const promoteToBacklog = useCallback((issue) => {
     if (!issue.can_promote_backlog) {
-      alert('Only the helpdesk leader or the L2 assignee can send an open ticket to the project team.');
+      alert('You cannot send this ticket to the project team.');
       return;
     }
     setPromoteIssue(issue);
