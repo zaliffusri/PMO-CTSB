@@ -294,7 +294,7 @@ export const STRINGS = {
     'dash.none': 'None',
     'dash.portfolioAvg': 'Portfolio avg',
 
-    'helpdesk.flowHint': 'Resolve at L1/L2. Any helpdesk user can escalate a ticket to L2, send a change request to a task, and send any other ticket to the backlog. Only admin can choose the other destination.',
+    'helpdesk.flowHint': 'Resolve at L1/L2. Any helpdesk user can mark an L1 ticket solved, escalate a ticket to L2, send a change request to a task, and send any other ticket to the backlog. Only admin can choose the other destination.',
     'helpdesk.osticketHint': 'Clients raise tickets in C360. PMO uses the C360 ticket number and tracks the 48 working-hour SLA, which stops while a ticket is Menunggu or Selesai.',
     'helpdesk.clickHint': 'Click a ticket to view it. Status, assignee, and other updates are saved from the ticket.',
     'helpdesk.noMatch': 'No issues match this filter',
@@ -653,7 +653,7 @@ export const STRINGS = {
     'dash.none': 'Tiada',
     'dash.portfolioAvg': 'Purata portfolio',
 
-    'helpdesk.flowHint': 'Selesaikan di L1/L2. Mana-mana pengguna helpdesk boleh escalate tiket ke L2, hantar change request ke task, dan hantar tiket lain ke backlog. Hanya admin boleh pilih destinasi yang satu lagi.',
+    'helpdesk.flowHint': 'Selesaikan di L1/L2. Mana-mana pengguna helpdesk boleh tandakan tiket L1 sebagai selesai, escalate tiket ke L2, hantar change request ke task, dan hantar tiket lain ke backlog. Hanya admin boleh pilih destinasi yang satu lagi.',
     'helpdesk.osticketHint': 'Klien buka tiket di C360. PMO guna nombor tiket C360 dan jejak SLA 48 jam waktu bekerja, yang berhenti semasa Menunggu atau Selesai.',
     'helpdesk.clickHint': 'Klik tiket untuk lihat. Status, assignee, dan kemas kini lain disimpan dari tiket.',
     'helpdesk.noMatch': 'Tiada isu sepadan dengan penapis ini',

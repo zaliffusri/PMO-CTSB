@@ -24,6 +24,7 @@ import {
   isHrCalendarOnly,
   canUserPromoteIssueToBacklog,
   canUserEscalateIssue,
+  canUserResolveIssue,
   canChooseWorkDestination,
 } from '../lib/permissions.js';
 import { parseSubmittedAt, stampIssueSla } from '../lib/issueSla.js';
@@ -115,7 +116,8 @@ async function canResolveIssue(user, issue) {
   }
   if (canAssignIssues(user)) return true;
   const people = await store.listPeople();
-  return isHelpdeskAssignee(user, issue, people);
+  if (isHelpdeskAssignee(user, issue, people)) return true;
+  return helpdeskStageForIssue(issue, backlog).code === 'L1' && canUserResolveIssue(user);
 }
 
 async function notifyAssignee(issue, assigneeId, assignedBy, id) {
@@ -1027,7 +1029,9 @@ issuesRouter.post('/:id/escalate', async (req, res) => {
 issuesRouter.post('/:id/resolve', async (req, res) => {
   const id = +req.params.id;
   const existing = await loadIssueById(id);
-  if (!existing) return res.status(404).json({ error: 'Issue not found' });
+  if (!existing || !(await canViewIssue(store, req.user, existing))) {
+    return res.status(404).json({ error: 'Issue not found' });
+  }
   if (!(await canResolveIssue(req.user, existing))) {
     return res.status(403).json({ error: 'You cannot resolve this issue' });
   }

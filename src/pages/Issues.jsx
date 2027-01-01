@@ -2,7 +2,7 @@ import { useState, useMemo, useCallback } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../AuthContext';
 import { api } from '../api';
-import { canAssignIssues, canChooseWorkDestination, canCreateProject, canUserEscalateIssue, personIdForUser } from '../../lib/permissions.js';
+import { canAssignIssues, canChooseWorkDestination, canCreateProject, canUserEscalateIssue, canUserResolveIssue, personIdForUser } from '../../lib/permissions.js';
 import BacklogDetailModal from '../components/BacklogDetailModal';
 import PageHeader from '../components/PageHeader';
 import PageLoadError from '../components/PageLoadError';
@@ -91,8 +91,10 @@ export default function Issues() {
   const canResolve = useCallback((issue) => {
     if (!OPEN_ISSUE_STATUSES.has(issue.status)) return false;
     if (issue.backlog_id) return mayAssign && isBacklogWorkDone(issue.backlog_status);
-    return mayAssign || isAssignee(issue);
-  }, [mayAssign, isAssignee]);
+    if (mayAssign || isAssignee(issue)) return true;
+    const stage = issue.helpdesk_stage || issue.support_level || 'L1';
+    return stage === 'L1' && canUserResolveIssue(user);
+  }, [mayAssign, isAssignee, user]);
 
   const openBacklog = useCallback(async (backlogId) => {
     try {

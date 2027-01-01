@@ -6,6 +6,7 @@ import {
   canChooseWorkDestination,
   canHandleHelpdeskTicket,
   canUserEscalateIssue,
+  canUserResolveIssue,
   canUserPromoteBacklogToTask,
   canUserReturnBacklogFromTask,
 } from '../lib/permissions.js';
@@ -32,6 +33,10 @@ describe('permissions', () => {
     expect(canUserEscalateIssue({ role: 'user' })).toBe(true);
     expect(canUserEscalateIssue({ role: 'hr' })).toBe(false);
     expect(canUserEscalateIssue({ role: 'finance' })).toBe(false);
+    expect(canUserResolveIssue({ role: 'user' })).toBe(true);
+    expect(canUserResolveIssue({ role: 'pmo' })).toBe(true);
+    expect(canUserResolveIssue({ role: 'hr' })).toBe(false);
+    expect(canUserResolveIssue({ role: 'finance' })).toBe(false);
   });
 
   it('lets only admin choose backlog or task', () => {
