@@ -1,4 +1,5 @@
 import { nextSupportLevel, supportLevelLabel } from '../../../lib/issueWorkflow.js';
+import { helpdeskAssigneeOptions } from '../../../lib/permissions.js';
 
 export default function HelpdeskEscalateModal({
   issue,
@@ -28,7 +29,7 @@ export default function HelpdeskEscalateModal({
               <label className="form-field__label" htmlFor="escalate-assignee">Assign to <span className="form-field__required">*</span></label>
               <select id="escalate-assignee" className="form-field__input" value={assignee} onChange={(e) => onAssigneeChange(e.target.value)} required>
                 <option value="">— Select team member —</option>
-                {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                {helpdeskAssigneeOptions(people).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </div>
             <div className="form-field">

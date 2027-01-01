@@ -13,6 +13,8 @@ const ROLE_LABELS = {
   pmo: 'PMO Officer',
   finance: 'Finance',
   hr: 'Human Resources',
+  analyst: 'Analyst',
+  delivery_team: 'Delivery Team',
   user: 'Team Member',
 };
 
@@ -21,6 +23,8 @@ const ROLE_DESCRIPTIONS = {
   pmo: 'Manage projects, clients, helpdesk, assignments, and team scheduling.',
   finance: 'View dashboard, projects, reports, finance, and calendar.',
   hr: 'View team calendar and manage your profile.',
+  analyst: 'View assigned projects, own work, helpdesk tickets, and calendar.',
+  delivery_team: 'View assigned projects, own work, and calendar.',
   user: 'View assigned projects, own work, helpdesk tickets, and calendar.',
 };
 
@@ -29,6 +33,8 @@ const ROLE_COLORS = {
   pmo: '#2563eb',
   finance: '#16a34a',
   hr: '#9333ea',
+  analyst: '#0f766e',
+  delivery_team: '#0369a1',
   user: '#64748b',
 };
 

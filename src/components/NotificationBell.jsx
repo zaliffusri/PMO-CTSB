@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
+import { useAuth } from '../AuthContext';
+import { canAccessModule } from '../../lib/rbac.js';
 import { useNotificationsRealtime } from '../hooks/useNotificationsRealtime';
 
 function resolveNotificationLink(n) {
@@ -40,6 +42,8 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef(null);
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const showHelpdesk = canAccessModule(user, 'helpdesk');
   const {
     items,
     setItems,
@@ -50,6 +54,7 @@ export default function NotificationBell() {
   } = useNotificationsRealtime();
 
   useEffect(() => {
+    if (!showHelpdesk) return undefined;
     const check = () => {
       if (document.visibilityState !== 'visible') return;
       api.issues.checkSlaAlerts()
@@ -59,7 +64,7 @@ export default function NotificationBell() {
     const first = setTimeout(check, 5000);
     const timer = setInterval(check, 10 * 60 * 1000);
     return () => { clearTimeout(first); clearInterval(timer); };
-  }, [refresh]);
+  }, [refresh, showHelpdesk]);
 
   useEffect(() => {
     if (!open) return undefined;

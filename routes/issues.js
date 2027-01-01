@@ -21,6 +21,7 @@ import {
   canAssignIssues,
   personIdForUser,
   isHelpdeskAssignee,
+  isHelpdeskPerson,
   isHrCalendarOnly,
   canUserPromoteIssueToBacklog,
   canUserEscalateIssue,
@@ -512,6 +513,9 @@ issuesRouter.post('/', validateBody(createIssueSchema), async (req, res) => {
   if (assigneeId != null && !people.some((p) => Number(p.id) === assigneeId)) {
     return res.status(400).json({ error: 'Assignee not found' });
   }
+  if (assigneeId != null && !isHelpdeskPerson(people.find((p) => Number(p.id) === assigneeId))) {
+    return res.status(400).json({ error: 'Assignee cannot work helpdesk tickets' });
+  }
   if (!isLeader && project_id != null && project_id !== '' && !canViewAllProjects(req.user)) {
     const visible = await getVisibleProjectIdSet(store, req.user);
     if (!visible?.has(Number(project_id))) {
@@ -832,6 +836,13 @@ issuesRouter.put('/:id', async (req, res) => {
     if (patch.assignee_person_id != null && !people.some((p) => Number(p.id) === patch.assignee_person_id)) {
       return res.status(400).json({ error: 'Assignee not found' });
     }
+    if (
+      patch.assignee_person_id != null
+      && Number(patch.assignee_person_id) !== Number(existing.assignee_person_id || 0)
+      && !isHelpdeskPerson(people.find((p) => Number(p.id) === patch.assignee_person_id))
+    ) {
+      return res.status(400).json({ error: 'Assignee cannot work helpdesk tickets' });
+    }
     if (linkedBacklog && Number(patch.assignee_person_id || 0) !== Number(existing.assignee_person_id || 0)) {
       return res.status(400).json({
         error: linkedBacklog.task_id
@@ -987,6 +998,9 @@ issuesRouter.post('/:id/escalate', async (req, res) => {
     : null;
   if (!assigneeId || !people.some((p) => Number(p.id) === assigneeId)) {
     return res.status(400).json({ error: 'assignee_person_id is required when escalating' });
+  }
+  if (!isHelpdeskPerson(people.find((p) => Number(p.id) === assigneeId))) {
+    return res.status(400).json({ error: 'Assignee cannot work helpdesk tickets' });
   }
 
   const note = req.body?.note != null ? String(req.body.note).trim() : '';

@@ -102,5 +102,7 @@ describe('canUserPromoteIssueToBacklog', () => {
   it('denies HR and finance', () => {
     expect(canUserPromoteIssueToBacklog({ id: 8, role: 'hr' }, issue, people)).toBe(false);
     expect(canUserPromoteIssueToBacklog({ id: 9, role: 'finance' }, issue, people)).toBe(false);
+    expect(canUserPromoteIssueToBacklog({ id: 10, role: 'delivery_team' }, issue, people)).toBe(false);
+    expect(canUserPromoteIssueToBacklog({ id: 11, role: 'analyst' }, issue, people)).toBe(true);
   });
 });

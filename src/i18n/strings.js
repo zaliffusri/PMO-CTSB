@@ -119,6 +119,8 @@ export const STRINGS = {
     'role.pmo': 'PMO Officer',
     'role.finance': 'Finance',
     'role.hr': 'HR',
+    'role.analyst': 'Analyst',
+    'role.delivery_team': 'Delivery Team',
     'role.user': 'User',
 
     'tab.overview': 'Overview',
@@ -478,6 +480,8 @@ export const STRINGS = {
     'role.pmo': 'Pegawai PMO',
     'role.finance': 'Kewangan',
     'role.hr': 'HR',
+    'role.analyst': 'Analis',
+    'role.delivery_team': 'Pasukan Delivery',
     'role.user': 'Pengguna',
 
     'tab.overview': 'Gambaran',

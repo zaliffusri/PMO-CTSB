@@ -5,6 +5,7 @@ import {
   canAssignIssues,
   canChooseWorkDestination,
   canHandleHelpdeskTicket,
+  helpdeskAssigneeOptions,
   canUserEscalateIssue,
   canUserResolveIssue,
   canUserPromoteBacklogToTask,
@@ -30,10 +31,16 @@ describe('permissions', () => {
 
   it('lets user escalate tickets and send them to the project team', () => {
     expect(canHandleHelpdeskTicket({ role: 'user' })).toBe(true);
+    expect(canHandleHelpdeskTicket({ role: 'analyst' })).toBe(true);
+    expect(canHandleHelpdeskTicket({ role: 'delivery_team' })).toBe(false);
     expect(canUserEscalateIssue({ role: 'user' })).toBe(true);
+    expect(canUserEscalateIssue({ role: 'analyst' })).toBe(true);
+    expect(canUserEscalateIssue({ role: 'delivery_team' })).toBe(false);
     expect(canUserEscalateIssue({ role: 'hr' })).toBe(false);
     expect(canUserEscalateIssue({ role: 'finance' })).toBe(false);
     expect(canUserResolveIssue({ role: 'user' })).toBe(true);
+    expect(canUserResolveIssue({ role: 'analyst' })).toBe(true);
+    expect(canUserResolveIssue({ role: 'delivery_team' })).toBe(false);
     expect(canUserResolveIssue({ role: 'pmo' })).toBe(true);
     expect(canUserResolveIssue({ role: 'hr' })).toBe(false);
     expect(canUserResolveIssue({ role: 'finance' })).toBe(false);
@@ -51,5 +58,16 @@ describe('permissions', () => {
     expect(canUserPromoteBacklogToTask({ role: 'pmo' }, { item_type: 'defect' })).toBe(false);
     expect(canUserPromoteBacklogToTask({ role: 'admin' }, { item_type: 'defect' })).toBe(true);
     expect(canUserPromoteBacklogToTask({ role: 'user' }, { item_type: 'change_request' })).toBe(false);
+  });
+
+  it('lists only helpdesk-capable people as ticket assignees', () => {
+    const people = [
+      { id: 1, role: 'pmo' },
+      { id: 2, role: 'analyst' },
+      { id: 3, role: 'delivery_team' },
+      { id: 4, role: 'user' },
+    ];
+    expect(helpdeskAssigneeOptions(people).map((p) => p.id)).toEqual([1, 2, 4]);
+    expect(helpdeskAssigneeOptions(people, 3).map((p) => p.id)).toEqual([1, 2, 3, 4]);
   });
 });

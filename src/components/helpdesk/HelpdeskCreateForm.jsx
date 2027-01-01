@@ -7,6 +7,7 @@ import { useEpbtModules } from '../../hooks/useEpbtModules.js';
 import { toDatetimeLocalValue } from '../../utils/calendarUtils';
 import HelpdeskCategoryFields from './HelpdeskCategoryFields';
 import { clientsForTicket, nextClientIdForProject } from '../../../lib/helpdeskClients.js';
+import { helpdeskAssigneeOptions } from '../../../lib/permissions.js';
 
 export default function HelpdeskCreateForm({
   form,
@@ -165,7 +166,7 @@ export default function HelpdeskCreateForm({
                 <label className="form-field__label" htmlFor="issue-assignee">Assign to (L1)</label>
                 <select id="issue-assignee" className="form-field__input" value={form.assignee_person_id} onChange={(e) => setField('assignee_person_id', e.target.value)}>
                   <option value="">— Later —</option>
-                  {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  {helpdeskAssigneeOptions(people).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </div>
             )}

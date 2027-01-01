@@ -28,6 +28,7 @@ import HelpdeskActivity from './HelpdeskActivity';
 import HelpdeskCategoryFields from './HelpdeskCategoryFields';
 import HelpdeskFeedback from './HelpdeskFeedback';
 import { clientsForTicket, nextClientIdForProject } from '../../../lib/helpdeskClients.js';
+import { helpdeskAssigneeOptions } from '../../../lib/permissions.js';
 
 export default function HelpdeskIssueDetail({
   issue,
@@ -432,7 +433,7 @@ export default function HelpdeskIssueDetail({
                   <label className="form-field__label">Assignee</label>
                   <select className="form-field__input" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)}>
                     <option value="">Unassigned</option>
-                    {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    {helpdeskAssigneeOptions(people, issue.assignee_person_id).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                   </select>
                 </div>
               )}

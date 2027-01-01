@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import BacklogDetailModal from '../components/BacklogDetailModal';
 import { backlogSlaText } from '../components/BacklogTaskLink';
 import { canCreateProject } from '../../lib/permissions.js';
+import { canAccessModule } from '../../lib/rbac.js';
 import { api } from '../api';
 import { useAuth } from '../AuthContext';
 import PageHeader from '../components/PageHeader';
@@ -106,11 +107,11 @@ function MyWorkSkeleton() {
   );
 }
 
-function QueueBreakdown({ stats, activeTab, onSelect }) {
+function QueueBreakdown({ stats, activeTab, onSelect, showHelpdesk }) {
   const rows = [
     { id: 'tasks', label: 'Tasks', count: stats.tasks, tone: 'task' },
     { id: 'backlog', label: 'Backlog', count: stats.backlog, tone: 'backlog' },
-    { id: 'helpdesk', label: 'Helpdesk', count: stats.helpdesk, tone: 'helpdesk' },
+    ...(showHelpdesk ? [{ id: 'helpdesk', label: 'Helpdesk', count: stats.helpdesk, tone: 'helpdesk' }] : []),
   ];
   const max = Math.max(stats.total, 1);
 
@@ -258,6 +259,7 @@ function WorkGroup({ id, items, onMarkDone, busy }) {
 export default function MyWork() {
   const { user } = useAuth();
   const { t } = useLocale();
+  const showHelpdesk = canAccessModule(user, 'helpdesk');
   const [tasks, setTasks] = useState([]);
   const [issues, setIssues] = useState([]);
   const [backlogs, setBacklogs] = useState([]);
@@ -285,7 +287,7 @@ export default function MyWork() {
     }).catch(() => []);
     Promise.all([
       api.projectTasks.list(),
-      api.issues.list({ mine: '1' }),
+      showHelpdesk ? api.issues.list({ mine: '1' }) : Promise.resolve([]),
       api.backlogs.list(),
       peopleRequest,
       activitiesRequest,
@@ -301,7 +303,7 @@ export default function MyWork() {
       })
       .catch((err) => setLoadError(err.message || 'Failed to load your work'))
       .finally(() => setLoading(false));
-  }, [user?.id, today]);
+  }, [user?.id, today, showHelpdesk]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -631,7 +633,7 @@ export default function MyWork() {
           <div className="my-work-main">
             <section className="my-work-panel">
               <div className="my-work-panel__nav" role="tablist" aria-label="Work queues">
-              {QUEUE_TABS.map((t) => {
+              {QUEUE_TABS.filter((t) => showHelpdesk || t.id !== 'helpdesk').map((t) => {
                 const count = t.id === 'all' ? stats.total
                   : t.id === 'tasks' ? stats.tasks
                     : t.id === 'backlog' ? stats.backlog
@@ -760,7 +762,9 @@ export default function MyWork() {
                   <div className="my-work-groups">
                     <WorkGroup id="task" items={groupedItems.task} onMarkDone={markTaskDone} busy={busy} />
                     <WorkGroup id="backlog" items={groupedItems.backlog} onMarkDone={markTaskDone} busy={busy} />
-                    <WorkGroup id="helpdesk" items={groupedItems.helpdesk} onMarkDone={markTaskDone} busy={busy} />
+                    {showHelpdesk && (
+                      <WorkGroup id="helpdesk" items={groupedItems.helpdesk} onMarkDone={markTaskDone} busy={busy} />
+                    )}
                   </div>
                 ) : (
                   <div className={`my-work-table my-work-table--standalone${showProgressCol && tab === 'tasks' ? ' my-work-table--with-progress' : ''}`}>
@@ -827,6 +831,7 @@ export default function MyWork() {
               <QueueBreakdown
                 stats={stats}
                 activeTab={tab}
+                showHelpdesk={showHelpdesk}
                 onSelect={(id) => { setTab(id); setShowSchedule(false); }}
               />
             </section>

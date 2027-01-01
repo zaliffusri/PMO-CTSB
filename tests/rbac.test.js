@@ -13,6 +13,8 @@ const pmo = { id: 2, role: 'pmo' };
 const finance = { id: 3, role: 'finance' };
 const hr = { id: 4, role: 'hr' };
 const user = { id: 5, role: 'user' };
+const analyst = { id: 6, role: 'analyst' };
+const deliveryTeam = { id: 7, role: 'delivery_team' };
 
 describe('rbac modules', () => {
   it('gives admin every module, including users and settings', () => {
@@ -58,6 +60,25 @@ describe('rbac modules', () => {
     expect(homePathForUser(user)).toBe('/my-work');
   });
 
+  it('lets analyst keep helpdesk and assigned delivery work', () => {
+    expect(canAccessModule(analyst, 'myWork')).toBe(true);
+    expect(canAccessModule(analyst, 'projects')).toBe(true);
+    expect(canAccessModule(analyst, 'helpdesk')).toBe(true);
+    expect(canAccessModule(analyst, 'calendar')).toBe(true);
+    expect(canAccessModule(analyst, 'dashboard')).toBe(false);
+    expect(homePathForUser(analyst)).toBe('/my-work');
+  });
+
+  it('hides helpdesk from delivery team', () => {
+    expect(canAccessModule(deliveryTeam, 'myWork')).toBe(true);
+    expect(canAccessModule(deliveryTeam, 'projects')).toBe(true);
+    expect(canAccessModule(deliveryTeam, 'calendar')).toBe(true);
+    expect(canAccessModule(deliveryTeam, 'helpdesk')).toBe(false);
+    expect(canAccessModule(deliveryTeam, 'dashboard')).toBe(false);
+    expect(homePathForUser(deliveryTeam)).toBe('/my-work');
+    expect(appRole({ role: 'Delivery Team' })).toBe('delivery_team');
+  });
+
   it('treats legacy pmo officer as pmo', () => {
     expect(appRole({ role: 'pmo officer' })).toBe('pmo');
     expect(canManageClients({ role: 'pmo_officer' })).toBe(true);
@@ -69,6 +90,10 @@ describe('helpdesk visibility after rbac', () => {
 
   it('hides tickets from finance', () => {
     expect(isIssueVisible(finance, issue)).toBe(false);
+  });
+
+  it('hides tickets from delivery team', () => {
+    expect(isIssueVisible(deliveryTeam, issue)).toBe(false);
   });
 });
 

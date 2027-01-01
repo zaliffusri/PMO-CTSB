@@ -4,6 +4,8 @@ export const ROLE_LABELS = {
   pmo: 'PMO Officer',
   finance: 'Finance',
   hr: 'HR',
+  analyst: 'Analyst',
+  delivery_team: 'Delivery Team',
   user: 'User',
 };
 
@@ -12,6 +14,8 @@ export const ROLE_OPTIONS = [
   { value: 'pmo', label: 'PMO' },
   { value: 'finance', label: 'Finance' },
   { value: 'hr', label: 'HR' },
+  { value: 'analyst', label: 'Analyst' },
+  { value: 'delivery_team', label: 'Delivery Team' },
   { value: 'user', label: 'User' },
 ];
 
